@@ -1,12 +1,15 @@
 #include "log.h"
 
-Log::Log()
-{
+bool Log::s_enabled = true;
 
+Log::Log() = default;
+
+void Log::setEnabled(bool enabled)
+{
+    s_enabled = enabled;
 }
 
-template<typename T>
-void Log::log(T &type)
+bool Log::isEnabled()
 {
-    qDebug() << type;
+    return s_enabled;
 }

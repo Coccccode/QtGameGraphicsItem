@@ -1,32 +1,39 @@
 #ifndef TIMETOOL_H
 #define TIMETOOL_H
+
 #include "gamegraphicsitem_global.h"
+
 #include <QObject>
-#include<QTime>
-#include <QEventLoop>
-#include <QCoreApplication>
+#include <QString>
 #include <QTimer>
-class GAMEGRAPHICSITEMSHARED_EXPORT TimeTool:public QObject
+
+class GAMEGRAPHICSITEMSHARED_EXPORT TimeTool : public QObject
 {
     Q_OBJECT
 public:
-    TimeTool();
-     void static sleep(int time);
-    QTimer *timer;
+    explicit TimeTool(QObject *parent = nullptr);
+    ~TimeTool() override = default;
+
+    static void sleep(int msec);
+    static QString secToTime(int sec, bool showHours = false);
+    static QString numToStr(int num);
+
     void int2QString(double num);
     void timeStart(int sec);
-    int time = 10000;
-
-    QString timeStr;
-    int getTime() const;
-     QString static secToTime(int sec) ;
-    QString static numToStr(int num);
+    void reset(int sec);
     void stop();
-    void start(int msec);
+    void start(int msec = 1000);
+    bool isRunning() const;
+
+    int getTime() const;
+    void setTime(int value);
+
     QString getTimeStr() const;
     void setTimeStr(const QString &value);
 
-    void setTime(int value);
+    QTimer *timer = nullptr;
+    int time = 10000;
+    QString timeStr;
 
 public slots:
     void StressFunc();

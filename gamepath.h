@@ -1,20 +1,53 @@
 #ifndef GAMEPATH_H
 #define GAMEPATH_H
 
-#include <QObject>
+#include "gamegraphicsitem_global.h"
+
 #include <QPoint>
-class gamePath
+#include <QPointF>
+#include <QString>
+#include <QVector>
+
+class GAMEGRAPHICSITEMSHARED_EXPORT gamePath
 {
 public:
     gamePath();
-    gamePath(QString &lineType);
-    QPoint getPos();
+    explicit gamePath(const QString &lineType);
+
+    QPoint getPos() const;
+    QPointF getPosF() const;
+    void setPos(double xPos, double yPos);
+    void setPos(const QPointF &pos);
+
+    QString getLineType() const;
+    void setLineType(const QString &type);
+
+    void setLinearParams(double slope, double intercept);
+    void setQuadraticParams(double aCoeff, double bCoeff, double cCoeff);
+    void setSineParams(double amplitude, double frequency, double offset = 0.0);
+    void setCircleParams(const QPointF &center, double radius, double startAngleRad = 0.0);
+    void setWaypoints(const QVector<QPointF> &points);
+
+    QPointF evaluate(double parameter) const;
+    QPointF advance(double step);
+    void reset();
+
 private:
-    double x;
-    double y;
-    double k;
-    double b;
+    double x = 0.0;
+    double y = 0.0;
+    double a = 0.0;
+    double k = 0.0;
+    double b = 0.0;
+    double m_centerX = 0.0;
+    double m_centerY = 0.0;
+    double m_radius = 0.0;
+    double m_angle = 0.0;
+    double m_frequency = 1.0;
+    QVector<QPointF> m_waypoints;
+    int m_waypointIndex = 0;
     QString lineType;
 };
+
+using GamePath = gamePath;
 
 #endif // GAMEPATH_H

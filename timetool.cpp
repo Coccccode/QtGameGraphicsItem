@@ -1,29 +1,42 @@
 #include "timetool.h"
 
-TimeTool::TimeTool()
+#include <QEventLoop>
+
+TimeTool::TimeTool(QObject *parent)
+    : QObject(parent)
+    , timer(new QTimer(this))
 {
-    timer = new QTimer();
-    connect(timer,SIGNAL(timeout()),this,SLOT(StressFunc()));
+    connect(timer, &QTimer::timeout, this, &TimeTool::StressFunc);
 }
 
-void TimeTool::sleep(int time)
+void TimeTool::sleep(int msec)
 {
-    QTime delayTime = QTime::currentTime().addMSecs(time);	//在当前时间上增加3S
-    /* lyh delete -> 避免有拉拽小票冲突 */
-    while( QTime::currentTime() < delayTime)
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+    if (msec <= 0) {
+        return;
+    }
 
+    QEventLoop loop;
+    QTimer::singleShot(msec, &loop, &QEventLoop::quit);
+    loop.exec();
 }
 
 void TimeTool::int2QString(double num)
 {
-
+    timeStr = QString::number(num);
 }
 
 void TimeTool::timeStart(int sec)
 {
     time = sec;
+    timeStr = secToTime(time);
     timer->start(1000);
+}
+
+void TimeTool::reset(int sec)
+{
+    timer->stop();
+    time = sec;
+    timeStr = secToTime(time);
 }
 
 void TimeTool::setTime(int value)
@@ -36,47 +49,68 @@ int TimeTool::getTime() const
     return time;
 }
 
-QString TimeTool::secToTime(int sec)
+QString TimeTool::getTimeStr() const
 {
-    if(sec >= 0)
-    {
-        int se = sec % 60;
-        int mi = sec / 60 % 60;
-        return  numToStr(mi) + ":" + numToStr(se);
-    }
-    else {
-        return "00:00";
+    return timeStr;
+}
+
+void TimeTool::setTimeStr(const QString &value)
+{
+    timeStr = value;
+}
+
+QString TimeTool::secToTime(int sec, bool showHours)
+{
+    if (sec < 0) {
+        return showHours ? QStringLiteral("00:00:00") : QStringLiteral("00:00");
     }
 
+    const int seconds = sec % 60;
+    const int minutes = (sec / 60) % 60;
+    const int hours = sec / 3600;
+
+    if (showHours || hours > 0) {
+        return numToStr(hours) + QLatin1Char(':') + numToStr(minutes) + QLatin1Char(':') + numToStr(seconds);
+    }
+    return numToStr(minutes) + QLatin1Char(':') + numToStr(seconds);
 }
 
 QString TimeTool::numToStr(int num)
 {
-    if(num < 10)
-        return "0" + QString::number(num);
-    else {
-        return QString::number(num);
+    if (num >= 0 && num < 10) {
+        return QLatin1Char('0') + QString::number(num);
     }
+    return QString::number(num);
 }
 
 void TimeTool::stop()
 {
-    timer->stop();
+    if (timer) {
+        timer->stop();
+    }
 }
 
 void TimeTool::start(int msec)
 {
-    timer->start(1000);
+    if (timer) {
+        timer->start(msec > 0 ? msec : 1000);
+    }
+}
+
+bool TimeTool::isRunning() const
+{
+    return timer && timer->isActive();
 }
 
 void TimeTool::StressFunc()
 {
-    time--;
+    --time;
     emit timeSec();
-    if(time >= 0)
+    if (time >= 0) {
+        timeStr = secToTime(time);
         emit timeSec(time);
-    if(time < 0)
-    {
+    } else {
+        timeStr = secToTime(0);
         emit timeEnd();
         timer->stop();
     }
