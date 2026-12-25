@@ -1,12 +1,16 @@
 #ifndef GAMEGRAPHICSITEM_H
 #define GAMEGRAPHICSITEM_H
 
+#include "collider.h"
+#include "gamecomponent.h"
 #include "gamegraphicsitem_global.h"
+#include "resourcemanager.h"
 
 #include <QGraphicsPixmapItem>
 #include <QGraphicsSceneMouseEvent>
 #include <QList>
 #include <QObject>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPointF>
 #include <QPointer>
@@ -14,6 +18,13 @@
 #include <QString>
 #include <QTimer>
 #include <QVector>
+
+#include <memory>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+class GameScene;
 
 class GAMEGRAPHICSITEMSHARED_EXPORT GameGraphicsItem : public QObject, public QGraphicsPixmapItem
 {
@@ -33,8 +44,91 @@ public:
                               const QList<int> &list = {},
                               bool isStringNum = false);
     GameGraphicsItem(QObject *parent, const QString &imgSrc, const QPointF &pos);
-    ~GameGraphicsItem() override = default;
+    ~GameGraphicsItem() override;
 
+    // Entity lifecycle hooks (invoked by GameScene)
+    virtual void onCreate();
+    virtual void onUpdate(double dt);
+    virtual void onDestroy();
+    virtual void onCollisionEnter(GameGraphicsItem *other);
+    virtual void onCollisionStay(GameGraphicsItem *other);
+    virtual void onCollisionExit(GameGraphicsItem *other);
+
+    void setEntityActive(bool active);
+    bool isEntityActive() const;
+
+    void setTag(const QString &tag);
+    QString tag() const;
+
+    GameScene *gameScene() const;
+
+    // Lightweight component management (ECS-ready extension point)
+    template<typename T, typename... Args>
+    T *addComponent(Args &&...args)
+    {
+        static_assert(std::is_base_of<GameComponent, T>::value,
+                      "T must derive from GameComponent");
+        auto comp = std::make_unique<T>(std::forward<Args>(args)...);
+        T *raw = comp.get();
+        raw->onAttach(this);
+        m_components.push_back(std::move(comp));
+        return raw;
+    }
+
+    template<typename T>
+    T *getComponent() const
+    {
+        static_assert(std::is_base_of<GameComponent, T>::value,
+                      "T must derive from GameComponent");
+        for (const auto &comp : m_components) {
+            if (auto *casted = dynamic_cast<T *>(comp.get())) {
+                return casted;
+            }
+        }
+        return nullptr;
+    }
+
+    template<typename T>
+    bool removeComponent()
+    {
+        static_assert(std::is_base_of<GameComponent, T>::value,
+                      "T must derive from GameComponent");
+        for (auto it = m_components.begin(); it != m_components.end(); ++it) {
+            if (dynamic_cast<T *>(it->get()) != nullptr) {
+                (*it)->onDetach();
+                m_components.erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    int componentCount() const;
+    void clearComponents();
+
+    // Decoupled Collider configuration
+    void setCollider(const Collider &collider);
+    void setCircleCollider(qreal radius, const QPointF &offset = QPointF(0.0, 0.0));
+    void setRectCollider(const QRectF &rect);
+    void setPolygonCollider(const QPolygonF &polygon);
+    void clearCollider();
+    Collider *collider();
+    const Collider *collider() const;
+    bool hasCollider() const;
+
+    // Shared resource & hit-testing shape optimization
+    void setSharedPixmap(const SharedPixmap &pixmap, const QString &shapeKey = QString());
+    SharedPixmap sharedPixmap() const;
+    void setSharedFrames(const QVector<SharedPixmap> &frames);
+    void setOpaqueHitTesting(bool enabled, int alphaThreshold = 16);
+    bool isOpaqueHitTestingEnabled() const;
+    void setCustomShape(const QPainterPath &path);
+    void clearCustomShape();
+    void enableSpriteCache(bool enabled);
+
+    QPainterPath shape() const override;
+
+    // Frame & phase animation API
     bool nextPhase();
     bool backPhase();
     void setPhase(const QList<int> &value);
@@ -102,6 +196,7 @@ public:
 
     void SetPixmap();
 
+    // Legacy standalone collision helper (uses fast Collider path when available)
     void setCollideItem(GameGraphicsItem *value);
     void addCollideItem(GameGraphicsItem *value);
     void removeCollideItem(GameGraphicsItem *value);
@@ -134,13 +229,34 @@ protected:
     QPointer<GameGraphicsItem> collideItem;
 
 private:
+    friend class GameScene;
+    void setGameScene(GameScene *scene);
+
     void initTimers();
     void checkCollisions();
+    bool intersectsTarget(const GameGraphicsItem *other) const;
+    void refreshOpaqueShape(const QString &key);
     QString buildFramePath(int frameIndex) const;
-    static QPixmap loadCachedPixmap(const QString &path);
+    static SharedPixmap loadCachedPixmap(const QString &path);
+
+    QPointer<GameScene> m_gameScene;
+    bool m_entityActive = true;
+    QString m_tag;
+
+    std::vector<std::unique_ptr<GameComponent>> m_components;
+    Collider m_collider;
+
+    SharedPixmap m_currentSharedPixmap;
+    QVector<SharedPixmap> m_sharedFrames;
+    QVector<QPixmap> m_frames;
+
+    bool m_opaqueHitTesting = false;
+    int m_alphaThreshold = 16;
+    SharedPainterPath m_cachedOpaqueShape;
+    bool m_hasCustomShape = false;
+    QPainterPath m_customShape;
 
     QList<QPointer<GameGraphicsItem>> m_collideItems;
-    QVector<QPixmap> m_frames;
     int m_moveTick = 0;
     bool m_moveForward = true;
     int m_collideInterval = 25;

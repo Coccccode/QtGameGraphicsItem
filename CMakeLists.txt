@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(GameGraphicsItem VERSION 1.1.0 LANGUAGES CXX)
+project(GameGraphicsItem VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,26 +12,37 @@ set(CMAKE_AUTOUIC ON)
 
 option(BUILD_SHARED_LIBS "Build GameGraphicsItem as a shared library" ON)
 option(GAMEGRAPHICSITEM_BUILD_TESTS "Build unit tests" ON)
+option(GAMEGRAPHICSITEM_BUILD_EXAMPLES "Build example applications (including Super Mario demo)" ON)
 
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets)
 
 set(GAMEGRAPHICSITEM_HEADERS
+    collider.h
+    gamecomponent.h
     gamegraphicsitem.h
     gamegraphicsitem_global.h
     gamepath.h
+    gamescene.h
+    gameview.h
     log.h
     mathcustom.h
+    objectpool.h
     qgraphicsbackgroundscene.h
+    resourcemanager.h
     timetool.h
 )
 
 set(GAMEGRAPHICSITEM_SOURCES
+    collider.cpp
     gamegraphicsitem.cpp
     gamepath.cpp
+    gamescene.cpp
+    gameview.cpp
     log.cpp
     math.cpp
     qgraphicsbackgroundscene.cpp
+    resourcemanager.cpp
     timetool.cpp
 )
 
@@ -63,6 +74,10 @@ target_link_libraries(GameGraphicsItem
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(GameGraphicsItem PRIVATE -Wall -Wextra)
+endif()
+
+if(GAMEGRAPHICSITEM_BUILD_EXAMPLES)
+    add_subdirectory(examples/super_mario_demo)
 endif()
 
 if(GAMEGRAPHICSITEM_BUILD_TESTS)

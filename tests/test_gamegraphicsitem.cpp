@@ -1,19 +1,76 @@
 #include <QtTest/QtTest>
 
+#include "collider.h"
+#include "gamecomponent.h"
 #include "gamegraphicsitem.h"
 #include "gamepath.h"
+#include "gamescene.h"
+#include "gameview.h"
 #include "log.h"
 #include "mathcustom.h"
+#include "objectpool.h"
 #include "qgraphicsbackgroundscene.h"
+#include "resourcemanager.h"
 #include "timetool.h"
 
-#include <QGraphicsView>
 #include <QImage>
 #include <QPainter>
 #include <QPixmap>
 #include <QSignalSpy>
 
 #include <cmath>
+
+namespace {
+
+class VelocityComponent : public GameComponent
+{
+public:
+    VelocityComponent(qreal vx, qreal vy)
+        : m_vx(vx), m_vy(vy)
+    {
+    }
+
+    void onUpdate(double dt) override
+    {
+        if (m_owner) {
+            m_owner->moveBy(m_vx * dt, m_vy * dt);
+        }
+    }
+
+private:
+    qreal m_vx;
+    qreal m_vy;
+};
+
+class SpawnerEntity : public GameGraphicsItem
+{
+public:
+    bool created = false;
+    bool destroyed = false;
+    int updates = 0;
+    bool spawnOnFirstUpdate = false;
+    bool destroySelfOnSecondUpdate = false;
+    GameGraphicsItem *spawnedChild = nullptr;
+
+    void onCreate() override { created = true; }
+    void onDestroy() override { destroyed = true; }
+
+    void onUpdate(double dt) override
+    {
+        GameGraphicsItem::onUpdate(dt);
+        ++updates;
+        if (spawnOnFirstUpdate && updates == 1 && gameScene()) {
+            spawnedChild = new GameGraphicsItem();
+            spawnedChild->setTag(QStringLiteral("child"));
+            gameScene()->spawnItem(spawnedChild);
+        }
+        if (destroySelfOnSecondUpdate && updates == 2 && gameScene()) {
+            gameScene()->destroyItem(this, false);
+        }
+    }
+};
+
+} // namespace
 
 class TestGameGraphicsItem : public QObject
 {
@@ -31,11 +88,18 @@ private slots:
     void testMathCustom();
     void testLogTemplate();
     void testGamePathTrajectories();
+
+    // New v2 framework tests
+    void testResourceManagerAndOpaqueShape();
+    void testColliderShapesLayersAndFastPaths();
+    void testCollisionSystemEnterStayExit();
+    void testGameSceneLifecycleDeferredMutationAndComponents();
+    void testObjectPoolLifecycle();
+    void testGameViewPresetsAndKeyPolling();
 };
 
 void TestGameGraphicsItem::testItemConstructorsAndSafeMethods()
 {
-    // Verify default and overloaded constructors are unambiguous and initialize all timers safely.
     GameGraphicsItem defaultItem;
     QVERIFY(defaultItem.isStaticItem());
     QVERIFY(!defaultItem.isAnime());
@@ -57,33 +121,27 @@ void TestGameGraphicsItem::testMoveToAnglesAndZeroDelta()
     GameGraphicsItem item;
     item.setPos(0.0, 0.0);
 
-    // Zero delta should not produce NaN or change rotation.
     item.setRotation(15.0);
     item.moveTo(0.0, 0.0, 0.0);
     QCOMPARE(item.rotation(), 15.0);
     QCOMPARE(item.pos(), QPointF(0.0, 0.0));
 
-    // Upward (0, -10) -> 0 deg
     item.moveTo(0.0, -10.0, 0.0);
     QVERIFY(qFuzzyCompare(item.rotation(), 0.0));
     QCOMPARE(item.pos(), QPointF(0.0, -10.0));
 
-    // Right (+10, 0) -> +90 deg
     item.setPos(0.0, 0.0);
     item.moveTo(10.0, 0.0, 0.0);
     QVERIFY(qFuzzyCompare(item.rotation(), 90.0));
 
-    // Left (-10, 0) -> -90 deg
     item.setPos(0.0, 0.0);
     item.moveTo(-10.0, 0.0, 0.0);
     QVERIFY(qFuzzyCompare(item.rotation(), -90.0));
 
-    // Downward (0, +10) -> 180 deg
     item.setPos(0.0, 0.0);
     item.moveTo(0.0, 10.0, 0.0);
     QVERIFY(qFuzzyCompare(std::abs(item.rotation()), 180.0));
 
-    // Diagonal (+10, -10) -> +45 deg, plus startAngle 30 -> 75 deg
     item.setPos(0.0, 0.0);
     item.moveTo(10.0, -10.0, 30.0);
     QVERIFY(qFuzzyCompare(item.rotation(), 75.0));
@@ -99,12 +157,10 @@ void TestGameGraphicsItem::testIndependentMoveState()
     a.move();
     const qreal yA3 = a.pos().y();
 
-    // Item b starts from its own independent m_moveTick = 0
     b.move();
     QVERIFY(qFuzzyCompare(b.pos().y(), 0.0));
     QVERIFY(yA3 > b.pos().y());
 
-    // Calling movey multiple times should reuse a single timer safely
     a.movey(20);
     a.movey(20);
     a.moveStop();
@@ -125,34 +181,31 @@ void TestGameGraphicsItem::testFrameAnimationAndPhases()
     QVERIFY(!item.isStaticItem());
     QCOMPARE(item.pixmap().width(), 16);
 
-    // Loop mode (empty phase)
     item.start();
     QVERIFY(item.isAnime());
-    item.playAnimation(); // renders frame 0, advances index -> 1
+    item.playAnimation();
     QCOMPARE(item.getIndex(), 1);
-    item.playAnimation(); // renders frame 1, advances index -> 2
+    item.playAnimation();
     QCOMPARE(item.pixmap().width(), 17);
     QCOMPARE(item.getIndex(), 2);
     item.stop();
     QVERIFY(!item.isAnime());
 
-    // Phase mode with 3 phases: boundaries at frames 2, 4, 6
     item.resetAnimation();
     item.setPhase({2, 4, 6});
     QSignalSpy phaseSpy(&item, &GameGraphicsItem::phaseEnd);
     item.start();
-    item.playAnimation(); // phaseIndex 0 -> 1, stops timer, renders frame 0, index -> 1
+    item.playAnimation();
     QCOMPARE(item.getPhaseIndex(), 1);
     QVERIFY(!item.isAnime());
 
     QVERIFY(item.nextPhase());
     QVERIFY(item.isAnime());
-    item.playAnimation(); // index=1 -> index+1==phase[0]==2 -> emits phaseEnd(1), stops timer, index -> 2
+    item.playAnimation();
     QCOMPARE(phaseSpy.count(), 1);
     QCOMPARE(phaseSpy.takeFirst().at(0).toInt(), 1);
     QVERIFY(!item.isAnime());
 
-    // Reverse phase playback
     QVERIFY(item.backPhase());
     QVERIFY(item.isAnime());
     item.stop();
@@ -170,7 +223,7 @@ void TestGameGraphicsItem::testCollisionAndDanglingPointerSafety()
 
     auto *b = new GameGraphicsItem();
     b->setPixmap(box);
-    b->setPos(5, 5); // overlapping with a
+    b->setPos(5, 5);
 
     scene.addItem(a);
     scene.addItem(b);
@@ -183,11 +236,8 @@ void TestGameGraphicsItem::testCollisionAndDanglingPointerSafety()
     QTRY_VERIFY_WITH_TIMEOUT(collideSpy.count() >= 1, 500);
     QVERIFY(collidedWithSpy.count() >= 1);
 
-    // Destroy b while collision timer is running: must NOT crash (QPointer safety)
     scene.removeItem(b);
     delete b;
-
-    // Wait a couple of timer ticks to ensure checkCollisions safely stops timer
     QTest::qWait(50);
 
     scene.removeItem(a);
@@ -248,13 +298,12 @@ void TestGameGraphicsItem::testTimeToolFormattingAndCountdown()
     QSignalSpy endSpy(&tool, &TimeTool::timeEnd);
     QSignalSpy secSpy(&tool, QOverload<int>::of(&TimeTool::timeSec));
     tool.setTime(2);
-    tool.start(15); // verifies start(msec) respects custom interval
+    tool.start(15);
     QVERIFY(tool.isRunning());
     QTRY_COMPARE_WITH_TIMEOUT(endSpy.count(), 1, 500);
     QCOMPARE(secSpy.count(), 2);
     QVERIFY(!tool.isRunning());
 
-    // Non-blocking sleep handles <= 0 immediately and positive cleanly
     TimeTool::sleep(0);
     TimeTool::sleep(-10);
     TimeTool::sleep(20);
@@ -268,7 +317,7 @@ void TestGameGraphicsItem::testMathCustom()
     for (int i = 0; i < 50; ++i) {
         const int r1 = MathCustom::random(10, 20);
         QVERIFY(r1 >= 10 && r1 < 20);
-        const int r2 = MathCustom::randomA(20, 10); // reversed bounds
+        const int r2 = MathCustom::randomA(20, 10);
         QVERIFY(r2 >= 10 && r2 < 20);
         const double rd = MathCustom::randomDouble(1.0, 2.0);
         QVERIFY(rd >= 1.0 && rd <= 2.0);
@@ -288,7 +337,6 @@ void TestGameGraphicsItem::testLogTemplate()
 {
     Log::setEnabled(false);
     QVERIFY(!Log::isEnabled());
-    // Calling template methods with literals & temporaries from external TU (linker check)
     Log::log("silenced literal");
     Log::info(123);
     Log::warning(QStringLiteral("warn"));
@@ -323,6 +371,229 @@ void TestGameGraphicsItem::testGamePathTrajectories()
     QCOMPARE(waypoints.advance(5.0), QPointF(5.0, 0.0));
     QCOMPARE(waypoints.advance(10.0), QPointF(10.0, 5.0));
     QCOMPARE(waypoints.advance(20.0), QPointF(10.0, 10.0));
+}
+
+void TestGameGraphicsItem::testResourceManagerAndOpaqueShape()
+{
+    ResourceManager rm;
+
+    // Create a 32x32 sprite with only the central 12x12 opaque (transparent border)
+    QPixmap sprite(32, 32);
+    sprite.fill(Qt::transparent);
+    {
+        QPainter p(&sprite);
+        p.fillRect(10, 10, 12, 12, Qt::red);
+    }
+
+    SharedPixmap p1 = rm.registerPixmap(QStringLiteral("hero"), sprite);
+    SharedPixmap p2 = rm.pixmap(QStringLiteral("hero"));
+    QVERIFY(p1 && p1 == p2);
+    QCOMPARE(rm.pixmapCount(), 1);
+
+    // clearUnused keeps resources still held by callers
+    QCOMPARE(rm.clearUnused(), 0);
+    p1.reset();
+    p2.reset();
+    QCOMPARE(rm.clearUnused(), 1);
+    QCOMPARE(rm.pixmapCount(), 0);
+
+    // Opaque shape hit-testing excludes transparent corners and includes opaque center
+    auto shape = rm.opaqueShapeForPixmap(QStringLiteral("hero_shape"), sprite, 16);
+    QVERIFY(shape && !shape->isEmpty());
+    QVERIFY(!shape->contains(QPointF(2, 2)));
+    QVERIFY(shape->contains(QPointF(15, 15)));
+
+    // Verify GameGraphicsItem::shape() uses opaque shape when enabled
+    GameGraphicsItem item;
+    item.setSharedPixmap(ResourceManager::instance().registerPixmap(QStringLiteral("test_opaque_sprite"), sprite),
+                         QStringLiteral("test_opaque_sprite"));
+    item.setOpaqueHitTesting(true, 16);
+    const QPainterPath itemShape = item.shape();
+    QVERIFY(!itemShape.contains(QPointF(2, 2)));
+    QVERIFY(itemShape.contains(QPointF(15, 15)));
+    ResourceManager::instance().releasePixmap(QStringLiteral("test_opaque_sprite"));
+}
+
+void TestGameGraphicsItem::testColliderShapesLayersAndFastPaths()
+{
+    GameGraphicsItem a;
+    GameGraphicsItem b;
+    a.setPos(0, 0);
+    b.setPos(15, 0);
+
+    // Circle vs Circle fast path
+    a.setCircleCollider(10.0);
+    b.setCircleCollider(10.0);
+    QVERIFY(a.collider()->intersects(*b.collider()));
+
+    b.setPos(25, 0);
+    QVERIFY(!a.collider()->intersects(*b.collider()));
+
+    // Layer / mask filtering
+    b.setPos(10, 0);
+    a.collider()->setLayer(1u << 0);
+    a.collider()->setMask(1u << 1);
+    b.collider()->setLayer(1u << 2); // Not matched by a's mask
+    b.collider()->setMask(1u << 0);
+    QVERIFY(!a.collider()->intersects(*b.collider()));
+
+    b.collider()->setLayer(1u << 1); // Now matched!
+    QVERIFY(a.collider()->intersects(*b.collider()));
+
+    // Circle vs AABB Rect fast path
+    b.setRectCollider(QRectF(0, -10, 20, 20));
+    b.setPos(9, 0);
+    QVERIFY(a.collider()->intersects(*b.collider()));
+    b.setPos(12, 0);
+    QVERIFY(!a.collider()->intersects(*b.collider()));
+
+    // Custom collision hook priority
+    bool customCalled = false;
+    a.setCollider(Collider::makeCustom(QRectF(-10, -10, 20, 20), [&](const Collider &, const Collider &) {
+        customCalled = true;
+        return true;
+    }));
+    QVERIFY(a.collider()->intersects(*b.collider()));
+    QVERIFY(customCalled);
+}
+
+void TestGameGraphicsItem::testCollisionSystemEnterStayExit()
+{
+    CollisionSystem sys;
+    int enterCount = 0;
+    int stayCount = 0;
+    int exitCount = 0;
+
+    sys.setOnCollisionEnter([&](GameGraphicsItem *, GameGraphicsItem *) { ++enterCount; });
+    sys.setOnCollisionStay([&](GameGraphicsItem *, GameGraphicsItem *) { ++stayCount; });
+    sys.setOnCollisionExit([&](GameGraphicsItem *, GameGraphicsItem *) { ++exitCount; });
+
+    GameGraphicsItem a;
+    GameGraphicsItem b;
+    a.setCircleCollider(10.0);
+    b.setCircleCollider(10.0);
+    a.setPos(0, 0);
+    b.setPos(10, 0);
+
+    QVector<GameGraphicsItem *> list{&a, &b};
+
+    sys.update(list);
+    QCOMPARE(enterCount, 1);
+    QCOMPARE(stayCount, 0);
+    QCOMPARE(exitCount, 0);
+    QCOMPARE(sys.activeCollisionCount(), 1);
+
+    sys.update(list);
+    QCOMPARE(enterCount, 1);
+    QCOMPARE(stayCount, 1);
+    QCOMPARE(exitCount, 0);
+
+    // Move apart -> triggers exit
+    b.setPos(100, 0);
+    sys.update(list);
+    QCOMPARE(exitCount, 1);
+    QCOMPARE(sys.activeCollisionCount(), 0);
+
+    // Spatial query
+    Collider probe = Collider::makeCircle(15.0, QPointF(0, 0));
+    const auto hits = CollisionSystem::queryCollisions(probe, list);
+    QCOMPARE(hits.size(), 1);
+    QCOMPARE(hits.first(), &a);
+}
+
+void TestGameGraphicsItem::testGameSceneLifecycleDeferredMutationAndComponents()
+{
+    GameScene scene;
+    QVERIFY(scene.isDynamicSceneOptimizationEnabled());
+    QCOMPARE(scene.itemIndexMethod(), QGraphicsScene::NoIndex);
+
+    auto *entity = new SpawnerEntity();
+    entity->spawnOnFirstUpdate = true;
+    entity->destroySelfOnSecondUpdate = true;
+    entity->addComponent<VelocityComponent>(100.0, 0.0);
+    QCOMPARE(entity->componentCount(), 1);
+    QVERIFY(entity->getComponent<VelocityComponent>() != nullptr);
+
+    scene.spawnItem(entity);
+    QVERIFY(entity->created);
+    QCOMPARE(scene.entityCount(), 1);
+
+    // Step 1: moves by 100*0.1 = 10px and deferred-spawns child entity
+    scene.step(0.1);
+    QVERIFY(qFuzzyCompare(entity->x(), 10.0));
+    QCOMPARE(scene.entityCount(), 2);
+    QCOMPARE(scene.findEntitiesByTag(QStringLiteral("child")).size(), 1);
+
+    // Step 2: entity deferred-destroys itself cleanly without mutating mid-iteration
+    scene.step(0.1);
+    QVERIFY(entity->destroyed);
+    QCOMPARE(scene.entityCount(), 1);
+    QVERIFY(!scene.containsEntity(entity));
+
+    delete entity;
+    scene.clearEntities(true);
+}
+
+void TestGameGraphicsItem::testObjectPoolLifecycle()
+{
+    int acquiredHooks = 0;
+    int releasedHooks = 0;
+    ObjectPool<GameGraphicsItem> pool(
+        []() { return new GameGraphicsItem(); },
+        [&](GameGraphicsItem *item) {
+            ++acquiredHooks;
+            item->setVisible(true);
+        },
+        [&](GameGraphicsItem *item) {
+            ++releasedHooks;
+            item->setVisible(false);
+        },
+        3);
+
+    pool.prewarm(2);
+    QCOMPARE(pool.availableCount(), 2);
+    QCOMPARE(pool.activeCount(), 0);
+    QCOMPARE(releasedHooks, 2);
+
+    auto *a = pool.acquire();
+    auto *b = pool.acquire();
+    auto *c = pool.acquire();
+    auto *d = pool.acquire(); // Exceeds maxCapacity == 3 -> nullptr
+    QVERIFY(a && b && c);
+    QVERIFY(!d);
+    QCOMPARE(pool.activeCount(), 3);
+    QCOMPARE(acquiredHooks, 3);
+
+    QVERIFY(pool.release(b));
+    QCOMPARE(pool.activeCount(), 2);
+    QCOMPARE(pool.availableCount(), 1);
+
+    // Next acquire reuses b without new allocation
+    auto *reused = pool.acquire();
+    QCOMPARE(reused, b);
+}
+
+void TestGameGraphicsItem::testGameViewPresetsAndKeyPolling()
+{
+    GameView view;
+    QCOMPARE(view.performancePreset(), GameView::PerformancePreset::DynamicAction);
+    QCOMPARE(view.viewportUpdateMode(), QGraphicsView::FullViewportUpdate);
+    QVERIFY(view.optimizationFlags().testFlag(QGraphicsView::DontAdjustForAntialiasing));
+
+    view.applyPerformancePreset(GameView::PerformancePreset::Balanced);
+    QCOMPARE(view.viewportUpdateMode(), QGraphicsView::SmartViewportUpdate);
+
+    view.applyPerformancePreset(GameView::PerformancePreset::StaticScene);
+    QCOMPARE(view.viewportUpdateMode(), QGraphicsView::MinimalViewportUpdate);
+
+    // Verify continuous key press/release state polling
+    QKeyEvent pressEvt(QEvent::KeyPress, Qt::Key_D, Qt::NoModifier);
+    QCoreApplication::sendEvent(&view, &pressEvt);
+    QVERIFY(view.isKeyPressed(Qt::Key_D));
+
+    QKeyEvent releaseEvt(QEvent::KeyRelease, Qt::Key_D, Qt::NoModifier);
+    QCoreApplication::sendEvent(&view, &releaseEvt);
+    QVERIFY(!view.isKeyPressed(Qt::Key_D));
 }
 
 QTEST_MAIN(TestGameGraphicsItem)
