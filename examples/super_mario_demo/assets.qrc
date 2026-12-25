@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/assets">
+        <file alias="mario_bros.png">assets/mario_bros.png</file>
+        <file alias="smb_enemies_sheet.png">assets/smb_enemies_sheet.png</file>
+        <file alias="tile_set.png">assets/tile_set.png</file>
+        <file alias="item_objects.png">assets/item_objects.png</file>
+        <file alias="level_1.png">assets/level_1.png</file>
+    </qresource>
+</RCC>

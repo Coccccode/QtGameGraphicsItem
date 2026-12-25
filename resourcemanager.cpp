@@ -4,6 +4,7 @@
 #include <QBitmap>
 #include <QImage>
 #include <QRegion>
+#include <QTransform>
 
 ResourceManager &ResourceManager::instance()
 {
@@ -76,6 +77,45 @@ QVector<SharedPixmap> ResourceManager::preloadSpriteSequence(const QString &pref
         frames.append(loadPixmap(path));
     }
     return frames;
+}
+
+SharedPixmap ResourceManager::slicePixmap(const QString &sheetKey,
+                                          const QString &targetKey,
+                                          const QRect &rect,
+                                          int scale,
+                                          bool mirrorX)
+{
+    if (!targetKey.isEmpty()) {
+        const auto existing = m_pixmaps.constFind(targetKey);
+        if (existing != m_pixmaps.constEnd()) {
+            return existing.value();
+        }
+    }
+
+    SharedPixmap sheet = pixmap(sheetKey);
+    if (!sheet) {
+        sheet = loadPixmap(sheetKey);
+    }
+    if (!sheet || sheet->isNull() || !rect.isValid()) {
+        return nullptr;
+    }
+
+    QPixmap sub = sheet->copy(rect);
+    if (mirrorX) {
+        sub = sub.transformed(QTransform::fromScale(-1.0, 1.0), Qt::FastTransformation);
+    }
+    if (scale > 1) {
+        sub = sub.scaled(sub.width() * scale,
+                         sub.height() * scale,
+                         Qt::IgnoreAspectRatio,
+                         Qt::FastTransformation);
+    }
+
+    auto shared = std::make_shared<QPixmap>(sub);
+    if (!targetKey.isEmpty()) {
+        m_pixmaps.insert(targetKey, shared);
+    }
+    return shared;
 }
 
 SharedPainterPath ResourceManager::registerShape(const QString &key, const QPainterPath &shape)

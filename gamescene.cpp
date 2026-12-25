@@ -18,7 +18,14 @@ GameScene::GameScene(const QString &backgroundPath, QObject *parent)
 
 GameScene::~GameScene()
 {
+    m_destroying = true;
     stopLoop();
+    for (GameGraphicsItem *item : std::as_const(m_entities)) {
+        if (item) {
+            disconnect(item, &QObject::destroyed, this, nullptr);
+            item->setGameScene(nullptr);
+        }
+    }
     m_collisionSystem.clear();
     m_entities.clear();
     m_entitySet.clear();
@@ -105,6 +112,9 @@ void GameScene::attachEntityImmediate(GameGraphicsItem *item)
     item->setGameScene(this);
 
     connect(item, &QObject::destroyed, this, [this, item]() {
+        if (m_destroying) {
+            return;
+        }
         m_entitySet.remove(item);
         m_entities.removeAll(item);
     });
@@ -119,6 +129,7 @@ void GameScene::detachEntityImmediate(GameGraphicsItem *item, bool deleteObject)
     }
 
     if (m_entitySet.remove(item)) {
+        disconnect(item, &QObject::destroyed, this, nullptr);
         m_entities.removeAll(item);
         item->onDestroy();
         item->setGameScene(nullptr);

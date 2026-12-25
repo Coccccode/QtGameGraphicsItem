@@ -90,6 +90,7 @@ private:
     int m_targetFps = 60;
     bool m_paused = false;
     bool m_isUpdating = false;
+    bool m_destroying = false;
     bool m_collisionEnabled = true;
     double m_fixedTimeStep = 0.0;
     double m_maxDeltaTime = 0.05;

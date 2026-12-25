@@ -397,6 +397,16 @@ void TestGameGraphicsItem::testResourceManagerAndOpaqueShape()
     QCOMPARE(rm.clearUnused(), 1);
     QCOMPARE(rm.pixmapCount(), 0);
 
+    // Verify slicePixmap extracts, mirrors, and scales cleanly
+    rm.registerPixmap(QStringLiteral("atlas"), sprite);
+    SharedPixmap sliced = rm.slicePixmap(QStringLiteral("atlas"),
+                                         QStringLiteral("sliced_hero"),
+                                         QRect(10, 10, 12, 12),
+                                         2,
+                                         true);
+    QVERIFY(sliced && sliced->size() == QSize(24, 24));
+    QCOMPARE(rm.pixmap(QStringLiteral("sliced_hero")), sliced);
+
     // Opaque shape hit-testing excludes transparent corners and includes opaque center
     auto shape = rm.opaqueShapeForPixmap(QStringLiteral("hero_shape"), sprite, 16);
     QVERIFY(shape && !shape->isEmpty());
@@ -531,7 +541,7 @@ void TestGameGraphicsItem::testGameSceneLifecycleDeferredMutationAndComponents()
     QVERIFY(!scene.containsEntity(entity));
 
     delete entity;
-    scene.clearEntities(true);
+    // Intentionally leave spawned child in scene to verify safe GameScene::~GameScene() destruction order
 }
 
 void TestGameGraphicsItem::testObjectPoolLifecycle()

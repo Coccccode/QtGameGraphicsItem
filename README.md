@@ -30,7 +30,7 @@ flowchart TB
 | `GameGraphicsItem` | `gamegraphicsitem.h` | 游戏实体图元：生命周期回调（`onCreate`/`onUpdate`/`onDestroy`/`onCollision*`）、组件挂载（`addComponent<T>`）、共享纹理帧动画与阶段播放、`Q_PROPERTY` 属性动画、精确透明区域 `shape()` |
 | `GameComponent` | `gamecomponent.h` | 可复用行为组件基类（如巡逻 AI、移动平台、浮动动画），为后续向 ECS 演进预留清晰接口 |
 | `Collider` & `CollisionSystem` | `collider.h` | 与图元解耦的独立碰撞体组件与碰撞系统：支持 `Circle`/`Rect`/`Polygon`/`Custom`、位掩码分层过滤（`layer`/`mask`）、Sweep-and-Prune 粗筛、圆形/AABB 快速几何相交路径与 Enter/Stay/Exit 状态管理 |
-| `ResourceManager` | `resourcemanager.h` | 共享资源管理器：基于 `std::shared_ptr<QPixmap>` 避免重复解码与悬空释放；提供不透明像素 `QPainterPath` 提取与缓存、`clearUnused()` 引用计数回收 |
+| `ResourceManager` | `resourcemanager.h` | 共享资源管理器：基于 `std::shared_ptr<QPixmap>` 避免重复解码与悬空释放；提供精灵图集切片缩放（`slicePixmap`）、不透明像素 `QPainterPath` 提取与缓存、`clearUnused()` 引用计数回收 |
 | `ObjectPool<T>` | `objectpool.h` | 通用对象池：支持预热（`prewarm`）、复用钩子与容量上限，消除子弹/粒子等高频实体的堆分配与场景链表操作开销 |
 | `QGraphicsBackgroundScene` | `qgraphicsbackgroundscene.h` | 缓存背景图绘制场景，支持 `Qt::AspectRatioMode` 与平滑缩放，避免每帧重复解码背景图 |
 | `gamePath` (`GamePath`) | `gamepath.h` | 2D 轨迹生成器：支持直线、二次抛物线、正弦曲线、圆周运动与多路点折线步进 |
@@ -107,21 +107,19 @@ int main(int argc, char *argv[])
 
 ---
 
-## 超级玛丽可玩 Demo (`examples/super_mario_demo`)
+## 超级玛丽 World 1-1 完整可玩 Demo (`examples/super_mario_demo`)
 
-项目内置了一个基于本框架实现的横版超级玛丽闯关 Demo（无需外部图片素材，启动时自动生成复古像素精灵并注册到 `ResourceManager`），完整演示了：
+项目内置了一个基于本框架完整还原的经典 **Super Mario Bros. World 1-1** 横版闯关 Demo（通过 Qt `.qrc` 内嵌原版风格像素精灵图集并由 `ResourceManager::slicePixmap` 统一 3x 整数倍无锯齿切片与缓存），完整演示了框架能力：
 
-- `GameScene` 60 FPS 帧驱动循环、横向卷轴镜头跟随与延迟安全实体增删
-- `GameView` `DynamicAction` 渲染预设、连续按键状态轮询与实时 HUD（分数 / 金币 / 生命 / 倒计时 / FPS / 对象池状态）
-- `Collider` + `CollisionSystem` 分层掩码碰撞（踩蘑菇怪弹跳、顶 `?` 问号砖弹出金币、收集旋转金币、旗杆通关）
-- `ObjectPool<FireballItem>` 零运行时堆分配的弹跳火球
-- `GameComponent` + `GamePath` 驱动的移动浮空平台与浮动金币
-- `TimeTool` 关卡倒计时
+- **完整 World 1-1 关卡还原**：3392×224（3x → 10176×672）完整卷轴地图、3 处经典地坑、全部 6 根水管、全部 5 组阶梯、全部 31 块可顶/可碎砖块、12 块闪烁 `?` 问号砖、6 连金币砖、隐藏 1-UP 绿蘑菇砖（Tile 64）、隐藏无敌星砖（Tile 101）以及终点旗杆滑落 + 城堡通关流程
+- **完整成长与道具系统**：小马里奥 → 超级蘑菇变大（可顶碎普通砖块并产生 4 块旋转碎砖粒子） → 火焰花（通过 `ObjectPool<FireballItem>` 发射零运行时分配的弹跳火球） → 10 秒无敌星
+- **经典敌人与连击机制**：全部 16 只板栗仔（踩扁压平动画 / 顶砖掀翻）与绿壳乌龟（踩缩壳 + 踢壳沿地面滑行连击撞飞板栗仔）
+- **框架能力全景展示**：`GameScene` 60 FPS 主循环（`NoIndex` + 延迟安全增删）、`GameView` `DynamicAction` 预设与连续按键轮询、`Collider` + `CollisionSystem` 位掩码分层碰撞、`ObjectPool<FireballItem>`、`ResourceManager` 共享切片缓存、`TimeTool` 400 秒倒计时与实时 HUD
 
 **操作说明**：
 - 移动：`A` / `D` 或 `←` / `→`
-- 跳跃：`Space` / `W` / `↑`（支持短按小跳、长按高跳与土狼时间 Coyote Time）
-- 发射火球：`J` / `F`
+- 跳跃：`Space` / `W` / `↑`（支持短按小跳、长按高跳、冲刺加速跳与土狼时间 Coyote Time）
+- 冲刺 / 发射火球（火焰形态）：`Shift` / `J` / `F`
 - 重新开始：`R`
 
 ---

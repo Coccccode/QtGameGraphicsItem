@@ -1,5 +1,6 @@
 add_executable(super_mario_demo
     main.cpp
+    assets.qrc
 )
 
 target_link_libraries(super_mario_demo

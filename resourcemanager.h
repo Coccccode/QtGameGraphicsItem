@@ -34,6 +34,14 @@ public:
                                                 const QString &suffix = QStringLiteral(".png"),
                                                 bool zeroPad = false);
 
+    // Extracts a sub-rectangle from an already loaded sprite sheet (nearest-neighbor pixel scaling)
+    // and registers it under targetKey for shared reuse across entities.
+    SharedPixmap slicePixmap(const QString &sheetKey,
+                             const QString &targetKey,
+                             const QRect &rect,
+                             int scale = 1,
+                             bool mirrorX = false);
+
     SharedPainterPath registerShape(const QString &key, const QPainterPath &shape);
     SharedPainterPath shape(const QString &key) const;
     bool hasShape(const QString &key) const;
