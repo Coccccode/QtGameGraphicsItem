@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 Collider::Collider(QGraphicsItem *owner)
     : m_owner(owner)
@@ -198,7 +199,25 @@ bool Collider::isAxisAligned() const
         return true;
     }
     const QTransform t = m_owner->sceneTransform();
-    return qFuzzyIsNull(t.m12()) && qFuzzyIsNull(t.m21());
+    const bool zeroOr180 = qFuzzyIsNull(t.m12()) && qFuzzyIsNull(t.m21());
+    const bool ninetyOr270 = qFuzzyIsNull(t.m11()) && qFuzzyIsNull(t.m22());
+    return zeroOr180 || ninetyOr270;
+}
+
+QRectF Collider::localBounds() const
+{
+    switch (m_type) {
+    case ShapeType::Circle:
+        return QRectF(m_offset.x() - m_radius, m_offset.y() - m_radius, m_radius * 2.0, m_radius * 2.0);
+    case ShapeType::Rect:
+    case ShapeType::Custom:
+        return m_rect;
+    case ShapeType::Polygon:
+        return m_polygon.boundingRect();
+    case ShapeType::None:
+        return QRectF();
+    }
+    return QRectF();
 }
 
 QRectF Collider::worldBounds() const
@@ -226,10 +245,15 @@ QPolygonF Collider::worldPolygon() const
         return m_owner ? m_owner->mapToScene(m_polygon) : m_polygon;
     }
     if (m_type == ShapeType::Rect || m_type == ShapeType::Custom) {
-        const QPolygonF rectPoly(m_rect);
+        QPolygonF rectPoly;
+        rectPoly.reserve(4);
+        rectPoly << m_rect.topLeft() << m_rect.topRight() << m_rect.bottomRight() << m_rect.bottomLeft();
         return m_owner ? m_owner->mapToScene(rectPoly) : rectPoly;
     }
-    return QPolygonF(worldBounds());
+    const QRectF b = worldBounds();
+    QPolygonF boundsPoly;
+    boundsPoly << b.topLeft() << b.topRight() << b.bottomRight() << b.bottomLeft();
+    return boundsPoly;
 }
 
 QPainterPath Collider::localShape() const
@@ -251,6 +275,81 @@ QPainterPath Collider::localShape() const
         break;
     }
     return path;
+}
+
+bool Collider::aabbIntersectsInclusive(const QRectF &a, const QRectF &b)
+{
+    if (a.isNull() || b.isNull()) {
+        return false;
+    }
+    return a.left() <= b.right()
+        && a.right() >= b.left()
+        && a.top() <= b.bottom()
+        && a.bottom() >= b.top();
+}
+
+bool Collider::isConvexPolygon(const QPolygonF &poly)
+{
+    const int n = poly.size();
+    if (n < 3) {
+        return false;
+    }
+    int sign = 0;
+    for (int i = 0; i < n; ++i) {
+        const QPointF &p0 = poly.at(i);
+        const QPointF &p1 = poly.at((i + 1) % n);
+        const QPointF &p2 = poly.at((i + 2) % n);
+        const qreal cross = (p1.x() - p0.x()) * (p2.y() - p1.y())
+                          - (p1.y() - p0.y()) * (p2.x() - p1.x());
+        if (!qFuzzyIsNull(cross)) {
+            const int curSign = (cross > 0.0) ? 1 : -1;
+            if (sign == 0) {
+                sign = curSign;
+            } else if (sign != curSign) {
+                return false;
+            }
+        }
+    }
+    return sign != 0;
+}
+
+bool Collider::convexPolygonsIntersectSAT(const QPolygonF &a, const QPolygonF &b)
+{
+    auto hasSeparatingAxis = [](const QPolygonF &polyA, const QPolygonF &polyB) -> bool {
+        const int n = polyA.size();
+        for (int i = 0; i < n; ++i) {
+            const QPointF &p1 = polyA.at(i);
+            const QPointF &p2 = polyA.at((i + 1) % n);
+            const qreal axisX = -(p2.y() - p1.y());
+            const qreal axisY = p2.x() - p1.x();
+            if (qFuzzyIsNull(axisX) && qFuzzyIsNull(axisY)) {
+                continue;
+            }
+
+            qreal minA = std::numeric_limits<qreal>::max();
+            qreal maxA = std::numeric_limits<qreal>::lowest();
+            for (const QPointF &pt : polyA) {
+                const qreal proj = pt.x() * axisX + pt.y() * axisY;
+                minA = std::min(minA, proj);
+                maxA = std::max(maxA, proj);
+            }
+
+            qreal minB = std::numeric_limits<qreal>::max();
+            qreal maxB = std::numeric_limits<qreal>::lowest();
+            for (const QPointF &pt : polyB) {
+                const qreal proj = pt.x() * axisX + pt.y() * axisY;
+                minB = std::min(minB, proj);
+                maxB = std::max(maxB, proj);
+            }
+
+            if (maxA < minB || maxB < minA) {
+                return true; // Found a separating axis
+            }
+        }
+        return false;
+    };
+
+    return !hasSeparatingAxis(a, b) && !hasSeparatingAxis(b, a);
 }
 
 bool Collider::circleVsCircle(const Collider &a, const Collider &b)
@@ -320,7 +419,10 @@ bool Collider::intersects(const Collider &other) const
         return false;
     }
 
-    // Custom collision hooks take priority over generic geometry checks.
+    // Custom collision hooks take priority; when both define custom hooks, require symmetric agreement.
+    if (m_customFn && other.m_customFn) {
+        return m_customFn(*this, other) && other.m_customFn(other, *this);
+    }
     if (m_customFn) {
         return m_customFn(*this, other);
     }
@@ -328,18 +430,18 @@ bool Collider::intersects(const Collider &other) const
         return other.m_customFn(other, *this);
     }
 
-    // Fast path 1: Circle vs Circle (pure squared distance, zero QPainterPath overhead)
+    // Fast path 1: Circle vs Circle (pure squared distance, inclusive boundary <=)
     if (m_type == ShapeType::Circle && other.m_type == ShapeType::Circle) {
         return circleVsCircle(*this, other);
     }
 
-    // Fast path 2: Axis-aligned Rect vs Rect (pure AABB overlap)
+    // Fast path 2: Axis-aligned Rect vs Rect (pure AABB overlap, inclusive boundary <=)
     if (m_type == ShapeType::Rect && other.m_type == ShapeType::Rect
         && isAxisAligned() && other.isAxisAligned()) {
-        return worldBounds().intersects(other.worldBounds());
+        return aabbIntersectsInclusive(worldBounds(), other.worldBounds());
     }
 
-    // Fast path 3: Circle vs Rect (AABB fast path when unrotated, polygon edge dist when rotated)
+    // Fast path 3: Circle vs Rect (AABB fast path when axis-aligned, polygon edge dist when rotated)
     if (m_type == ShapeType::Circle && other.m_type == ShapeType::Rect) {
         if (other.isAxisAligned()) {
             return circleVsAabb(*this, other.worldBounds());
@@ -361,11 +463,21 @@ bool Collider::intersects(const Collider &other) const
         return circleVsPolygon(other, worldPolygon());
     }
 
-    // Broad-phase AABB guard before polygon intersection (rotated Rect or Polygon)
-    if (!worldBounds().intersects(other.worldBounds())) {
+    // Broad-phase AABB guard before rotated Rect / Polygon intersection
+    if (!aabbIntersectsInclusive(worldBounds(), other.worldBounds())) {
         return false;
     }
-    return worldPolygon().intersects(other.worldPolygon());
+
+    const QPolygonF polyA = worldPolygon();
+    const QPolygonF polyB = other.worldPolygon();
+    // Fast path 5: Pure SAT for OBBs (rotated Rects) and convex polygons (zero QPainterPath allocation)
+    if ((m_type == ShapeType::Rect || isConvexPolygon(polyA))
+        && (other.m_type == ShapeType::Rect || isConvexPolygon(polyB))) {
+        return convexPolygonsIntersectSAT(polyA, polyB);
+    }
+
+    // Concave polygon fallback
+    return polyA.intersects(polyB);
 }
 
 // ============================================================================
@@ -387,24 +499,22 @@ void CollisionSystem::setOnCollisionExit(PairCallback cb)
     m_onExit = std::move(cb);
 }
 
-QPair<quintptr, quintptr> CollisionSystem::makePairKey(GameGraphicsItem *a, GameGraphicsItem *b)
+CollisionSystem::PairKey CollisionSystem::makePairKey(const GameGraphicsItem *a, const GameGraphicsItem *b)
 {
-    const auto pa = reinterpret_cast<quintptr>(a);
-    const auto pb = reinterpret_cast<quintptr>(b);
-    return pa < pb ? qMakePair(pa, pb) : qMakePair(pb, pa);
+    const uint64_t idA = a->entityId();
+    const uint64_t idB = b->entityId();
+    return idA < idB ? qMakePair(idA, idB) : qMakePair(idB, idA);
 }
 
 void CollisionSystem::update(const QVector<GameGraphicsItem *> &items)
 {
-    struct Entry
-    {
-        GameGraphicsItem *item;
-        const Collider *collider;
-        QRectF bounds;
-    };
+    m_activeBuffer.clear();
+    m_currentPairsBuffer.clear();
+    m_enterQueue.clear();
+    m_stayQueue.clear();
+    m_exitQueue.clear();
 
-    QVector<Entry> active;
-    active.reserve(items.size());
+    m_activeBuffer.reserve(items.size());
     for (GameGraphicsItem *item : items) {
         if (!item || !item->isVisible() || !item->isEntityActive()) {
             continue;
@@ -413,68 +523,178 @@ void CollisionSystem::update(const QVector<GameGraphicsItem *> &items)
         if (!col || !col->isEnabled() || col->shapeType() == Collider::ShapeType::None) {
             continue;
         }
-        active.push_back(Entry{item, col, col->worldBounds()});
+        if (col->layer() == 0u || col->mask() == 0u) {
+            continue;
+        }
+        m_activeBuffer.push_back(BroadPhaseEntry{QPointer<GameGraphicsItem>(item), col->worldBounds()});
     }
 
     // Sweep-and-Prune broad-phase along X axis
-    std::sort(active.begin(), active.end(), [](const Entry &lhs, const Entry &rhs) {
-        return lhs.bounds.left() < rhs.bounds.left();
-    });
+    std::sort(m_activeBuffer.begin(), m_activeBuffer.end(),
+              [](const BroadPhaseEntry &lhs, const BroadPhaseEntry &rhs) {
+                  return lhs.bounds.left() < rhs.bounds.left();
+              });
 
-    QSet<QPair<quintptr, quintptr>> currentPairs;
-    const int n = active.size();
+    const int n = m_activeBuffer.size();
     for (int i = 0; i < n; ++i) {
-        const Entry &a = active.at(i);
+        const BroadPhaseEntry &a = m_activeBuffer.at(i);
+        GameGraphicsItem *itemA = a.item.data();
+        if (!itemA) {
+            continue;
+        }
+        const Collider *colA = itemA->collider();
         for (int j = i + 1; j < n; ++j) {
-            const Entry &b = active.at(j);
+            const BroadPhaseEntry &b = m_activeBuffer.at(j);
             if (b.bounds.left() > a.bounds.right()) {
                 break; // All subsequent entries have even larger left X
             }
             if (b.bounds.top() > a.bounds.bottom() || b.bounds.bottom() < a.bounds.top()) {
                 continue;
             }
-            if (!a.collider->canCollideWith(*b.collider)) {
+            GameGraphicsItem *itemB = b.item.data();
+            if (!itemB) {
                 continue;
             }
-            if (!a.collider->intersects(*b.collider)) {
+            const Collider *colB = itemB->collider();
+            if (!colA->canCollideWith(*colB)) {
+                continue;
+            }
+            if (!colA->intersects(*colB)) {
                 continue;
             }
 
-            const auto key = makePairKey(a.item, b.item);
-            currentPairs.insert(key);
-            if (!m_activePairs.contains(key)) {
-                m_activePairs.insert(key, ActivePair{QPointer<GameGraphicsItem>(a.item),
-                                                     QPointer<GameGraphicsItem>(b.item)});
-                a.item->onCollisionEnter(b.item);
-                b.item->onCollisionEnter(a.item);
-                if (m_onEnter) {
-                    m_onEnter(a.item, b.item);
-                }
+            const PairKey key = makePairKey(itemA, itemB);
+            m_currentPairsBuffer.insert(key);
+            const auto existing = m_activePairs.constFind(key);
+            if (existing == m_activePairs.constEnd()
+                || existing->first.isNull()
+                || existing->second.isNull()) {
+                // Keep ActivePair in the exact same canonical entityId order as PairKey.
+                const bool aFirst = itemA->entityId() < itemB->entityId();
+                ActivePair pair{QPointer<GameGraphicsItem>(aFirst ? itemA : itemB),
+                                QPointer<GameGraphicsItem>(aFirst ? itemB : itemA)};
+                m_activePairs.insert(key, pair);
+                m_enterQueue.push_back(pair);
             } else {
-                a.item->onCollisionStay(b.item);
-                b.item->onCollisionStay(a.item);
-                if (m_onStay) {
-                    m_onStay(a.item, b.item);
-                }
+                m_stayQueue.push_back(existing.value());
             }
         }
     }
 
-    // Emit exit notifications for pairs that separated or were deactivated
+    // Collect Exit events and remove separated/stale pairs BEFORE invoking any user callbacks.
     for (auto it = m_activePairs.begin(); it != m_activePairs.end();) {
-        if (!currentPairs.contains(it.key())) {
-            GameGraphicsItem *first = it.value().first.data();
-            GameGraphicsItem *second = it.value().second.data();
+        if (!m_currentPairsBuffer.contains(it.key())) {
+            m_exitQueue.push_back(it.value());
             it = m_activePairs.erase(it);
-            if (first && second) {
-                first->onCollisionExit(second);
-                second->onCollisionExit(first);
-                if (m_onExit) {
-                    m_onExit(first, second);
-                }
-            }
         } else {
             ++it;
+        }
+    }
+
+    // Copy queues locally in case a callback clears or re-enters CollisionSystem.
+    const QVector<ActivePair> enterDispatch = m_enterQueue;
+    const QVector<ActivePair> stayDispatch = m_stayQueue;
+    const QVector<ActivePair> exitDispatch = m_exitQueue;
+
+    for (const ActivePair &pair : enterDispatch) {
+        if (!pair.first || !pair.second) {
+            continue;
+        }
+        if (!pair.first->isEntityActive() || !pair.second->isEntityActive()) {
+            continue;
+        }
+        pair.first->onCollisionEnter(pair.second.data());
+        if (pair.first && pair.second && pair.first->isEntityActive() && pair.second->isEntityActive()) {
+            pair.second->onCollisionEnter(pair.first.data());
+        }
+        if (m_onEnter && pair.first && pair.second) {
+            m_onEnter(pair.first.data(), pair.second.data());
+        }
+    }
+
+    for (const ActivePair &pair : stayDispatch) {
+        if (!pair.first || !pair.second) {
+            continue;
+        }
+        if (!pair.first->isEntityActive() || !pair.second->isEntityActive()) {
+            continue;
+        }
+        pair.first->onCollisionStay(pair.second.data());
+        if (pair.first && pair.second && pair.first->isEntityActive() && pair.second->isEntityActive()) {
+            pair.second->onCollisionStay(pair.first.data());
+        }
+        if (m_onStay && pair.first && pair.second) {
+            m_onStay(pair.first.data(), pair.second.data());
+        }
+    }
+
+    for (const ActivePair &pair : exitDispatch) {
+        GameGraphicsItem *first = pair.first.data();
+        GameGraphicsItem *second = pair.second.data();
+        if (first) {
+            first->onCollisionExit(second);
+        }
+        if (pair.second) {
+            pair.second->onCollisionExit(pair.first.data());
+        }
+        if (m_onExit && (pair.first || pair.second)) {
+            m_onExit(pair.first.data(), pair.second.data());
+        }
+    }
+}
+
+void CollisionSystem::removeItem(GameGraphicsItem *item)
+{
+    if (!item) {
+        return;
+    }
+    QPointer<GameGraphicsItem> target(item);
+    const uint64_t targetId = item->entityId();
+    QVector<ActivePair> removed;
+    for (auto it = m_activePairs.begin(); it != m_activePairs.end();) {
+        if (it.key().first == targetId || it.key().second == targetId) {
+            removed.push_back(it.value());
+            it = m_activePairs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (const ActivePair &pair : removed) {
+        if (pair.first && pair.first.data() != target.data()) {
+            pair.first->onCollisionExit(target.data());
+        }
+        if (pair.second && pair.second.data() != target.data()) {
+            pair.second->onCollisionExit(target.data());
+        }
+        if (m_onExit && (pair.first || pair.second)) {
+            m_onExit(pair.first.data(), pair.second.data());
+        }
+    }
+}
+
+void CollisionSystem::removeItemById(uint64_t entityId)
+{
+    QVector<QPair<PairKey, ActivePair>> removed;
+    for (auto it = m_activePairs.begin(); it != m_activePairs.end();) {
+        if (it.key().first == entityId || it.key().second == entityId) {
+            removed.push_back(qMakePair(it.key(), it.value()));
+            it = m_activePairs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (const auto &entry : removed) {
+        const PairKey &key = entry.first;
+        const ActivePair &pair = entry.second;
+        // Identify the surviving partner purely by key so we NEVER touch the destroying entity.
+        const QPointer<GameGraphicsItem> survivor = (key.first == entityId) ? pair.second : pair.first;
+        if (survivor) {
+            survivor->onCollisionExit(nullptr);
+            if (m_onExit && survivor) {
+                m_onExit(survivor.data(), nullptr);
+            }
         }
     }
 }
@@ -496,8 +716,14 @@ QVector<GameGraphicsItem *> CollisionSystem::queryCollisions(const Collider &pro
         if (!col || !probe.canCollideWith(*col)) {
             continue;
         }
-        if (probe.shapeType() != Collider::ShapeType::Custom && !probeBounds.intersects(col->worldBounds())) {
-            continue;
+        if (probe.shapeType() != Collider::ShapeType::Custom) {
+            const QRectF targetBounds = col->worldBounds();
+            if (probeBounds.left() > targetBounds.right()
+                || probeBounds.right() < targetBounds.left()
+                || probeBounds.top() > targetBounds.bottom()
+                || probeBounds.bottom() < targetBounds.top()) {
+                continue;
+            }
         }
         if (probe.intersects(*col)) {
             hits.append(item);

@@ -29,8 +29,9 @@ GameScene::~GameScene()
     m_collisionSystem.clear();
     m_entities.clear();
     m_entitySet.clear();
-    m_pendingAdd.clear();
-    m_pendingRemove.clear();
+    m_stepSnapshot.clear();
+    m_pendingOps.clear();
+    m_pendingDestroySet.clear();
 }
 
 void GameScene::initScene()
@@ -62,17 +63,13 @@ bool GameScene::isDynamicSceneOptimizationEnabled() const
 
 void GameScene::spawnItem(GameGraphicsItem *item)
 {
-    if (!item) {
+    if (!item || m_destroying) {
         return;
     }
 
     if (m_isUpdating) {
-        for (const auto &pending : std::as_const(m_pendingAdd)) {
-            if (pending.data() == item) {
-                return;
-            }
-        }
-        m_pendingAdd.append(QPointer<GameGraphicsItem>(item));
+        m_pendingDestroySet.remove(item);
+        m_pendingOps.push_back(PendingOp{PendingOpKind::Spawn, QPointer<GameGraphicsItem>(item), false});
         return;
     }
 
@@ -81,17 +78,25 @@ void GameScene::spawnItem(GameGraphicsItem *item)
 
 void GameScene::destroyItem(GameGraphicsItem *item, bool deleteObject)
 {
-    if (!item) {
+    if (!item || m_destroying) {
         return;
     }
 
     if (m_isUpdating) {
-        for (const auto &pending : std::as_const(m_pendingRemove)) {
-            if (pending.item.data() == item) {
-                return;
+        // Immediately prevent further updates/collisions for this item in the current frame.
+        item->setEntityActive(false);
+        m_pendingDestroySet.insert(item);
+        // If already queued for Destroy, upgrade deleteObject if newly requested.
+        for (int i = m_pendingOps.size() - 1; i >= 0; --i) {
+            if (m_pendingOps[i].item.data() == item) {
+                if (m_pendingOps[i].kind == PendingOpKind::Destroy) {
+                    m_pendingOps[i].deleteObject = m_pendingOps[i].deleteObject || deleteObject;
+                    return;
+                }
+                break;
             }
         }
-        m_pendingRemove.append(PendingRemoval{QPointer<GameGraphicsItem>(item), deleteObject});
+        m_pendingOps.push_back(PendingOp{PendingOpKind::Destroy, QPointer<GameGraphicsItem>(item), deleteObject});
         return;
     }
 
@@ -111,12 +116,14 @@ void GameScene::attachEntityImmediate(GameGraphicsItem *item)
     m_entitySet.insert(item);
     item->setGameScene(this);
 
-    connect(item, &QObject::destroyed, this, [this, item]() {
+    const uint64_t entityId = item->entityId();
+    connect(item, &QObject::destroyed, this, [this, item, entityId]() {
         if (m_destroying) {
             return;
         }
         m_entitySet.remove(item);
         m_entities.removeAll(item);
+        m_collisionSystem.removeItemById(entityId);
     });
 
     item->onCreate();
@@ -127,6 +134,8 @@ void GameScene::detachEntityImmediate(GameGraphicsItem *item, bool deleteObject)
     if (!item) {
         return;
     }
+
+    m_collisionSystem.removeItem(item);
 
     if (m_entitySet.remove(item)) {
         disconnect(item, &QObject::destroyed, this, nullptr);
@@ -146,25 +155,29 @@ void GameScene::detachEntityImmediate(GameGraphicsItem *item, bool deleteObject)
 
 void GameScene::flushPendingChanges()
 {
-    if (!m_pendingRemove.isEmpty()) {
-        const auto removals = std::move(m_pendingRemove);
-        m_pendingRemove.clear();
-        for (const auto &entry : removals) {
-            if (entry.item) {
-                detachEntityImmediate(entry.item.data(), entry.deleteObject);
-            }
-        }
-    }
+    // Preserve exact chronological order of Spawn/Destroy calls, keeping m_isUpdating true
+    // so any secondary spawn/destroy inside onCreate()/onDestroy() queues cleanly.
+    constexpr int kMaxFlushPasses = 8;
+    int pass = 0;
+    while (!m_pendingOps.isEmpty() && pass < kMaxFlushPasses) {
+        ++pass;
+        const QVector<PendingOp> ops = std::move(m_pendingOps);
+        m_pendingOps.clear();
+        m_pendingDestroySet.clear();
 
-    if (!m_pendingAdd.isEmpty()) {
-        const auto additions = std::move(m_pendingAdd);
-        m_pendingAdd.clear();
-        for (const auto &entry : additions) {
-            if (entry) {
-                attachEntityImmediate(entry.data());
+        for (const PendingOp &op : ops) {
+            GameGraphicsItem *raw = op.item.data();
+            if (!raw) {
+                continue;
+            }
+            if (op.kind == PendingOpKind::Spawn) {
+                attachEntityImmediate(raw);
+            } else {
+                detachEntityImmediate(raw, op.deleteObject);
             }
         }
     }
+    m_pendingDestroySet.clear();
 }
 
 bool GameScene::containsEntity(const GameGraphicsItem *item) const
@@ -195,12 +208,41 @@ QVector<GameGraphicsItem *> GameScene::findEntitiesByTag(const QString &tag) con
 
 void GameScene::clearEntities(bool deleteObjects)
 {
-    const auto snapshot = m_entities;
-    for (GameGraphicsItem *item : snapshot) {
-        destroyItem(item, deleteObjects);
+    if (m_isUpdating) {
+        const auto snapshot = m_entities;
+        for (GameGraphicsItem *item : snapshot) {
+            destroyItem(item, deleteObjects);
+        }
+        return;
     }
-    if (!m_isUpdating) {
-        m_collisionSystem.clear();
+
+    // O(N) bulk detachment with QPointer snapshot so onDestroy() safely handles cross-entity deletion.
+    QVector<QPointer<GameGraphicsItem>> snapshot;
+    snapshot.reserve(m_entities.size());
+    for (GameGraphicsItem *item : std::as_const(m_entities)) {
+        snapshot.push_back(QPointer<GameGraphicsItem>(item));
+    }
+    m_entities.clear();
+    m_entitySet.clear();
+    m_collisionSystem.clear();
+
+    for (const QPointer<GameGraphicsItem> &entry : std::as_const(snapshot)) {
+        GameGraphicsItem *item = entry.data();
+        if (!item) {
+            continue;
+        }
+        disconnect(item, &QObject::destroyed, this, nullptr);
+        item->onDestroy();
+        if (entry.isNull()) {
+            continue;
+        }
+        item->setGameScene(nullptr);
+        if (item->scene() == this) {
+            removeItem(item);
+        }
+        if (deleteObjects) {
+            item->deleteLater();
+        }
     }
 }
 
@@ -267,17 +309,19 @@ double GameScene::maxDeltaTime() const
 
 void GameScene::onLoopTick()
 {
-    if (m_paused) {
+    if (m_paused || m_isUpdating) {
         m_elapsedTimer.restart();
         return;
     }
 
-    const double rawDt = static_cast<double>(m_elapsedTimer.restart()) / 1000.0;
+    // Sub-millisecond precision avoids 60/120/144Hz quantization jitter.
+    const double rawDt = static_cast<double>(m_elapsedTimer.nsecsElapsed()) * 1e-9;
+    m_elapsedTimer.restart();
     const double clampedDt = std::min(std::max(rawDt, 0.0), m_maxDeltaTime);
 
     if (m_fixedTimeStep > 0.0) {
         m_accumulator += clampedDt;
-        while (m_accumulator >= m_fixedTimeStep) {
+        while (m_accumulator >= m_fixedTimeStep && !m_paused && isLoopRunning()) {
             runSingleStep(m_fixedTimeStep);
             m_accumulator -= m_fixedTimeStep;
         }
@@ -288,7 +332,7 @@ void GameScene::onLoopTick()
 
 void GameScene::step(double dt)
 {
-    if (dt < 0.0) {
+    if (dt < 0.0 || m_isUpdating) {
         return;
     }
     runSingleStep(dt);
@@ -296,13 +340,24 @@ void GameScene::step(double dt)
 
 void GameScene::runSingleStep(double dt)
 {
+    if (m_isUpdating || m_destroying) {
+        return;
+    }
+
     m_isUpdating = true;
 
     onBeforeUpdate(dt);
 
-    const auto snapshot = m_entities;
-    for (GameGraphicsItem *item : snapshot) {
-        if (item && item->isEntityActive()) {
+    // Safe QPointer snapshot prevents UAF if one entity deletes another during onUpdate(dt).
+    m_stepSnapshot.clear();
+    m_stepSnapshot.reserve(m_entities.size());
+    for (GameGraphicsItem *item : std::as_const(m_entities)) {
+        m_stepSnapshot.push_back(QPointer<GameGraphicsItem>(item));
+    }
+
+    for (const QPointer<GameGraphicsItem> &entry : std::as_const(m_stepSnapshot)) {
+        GameGraphicsItem *item = entry.data();
+        if (item && item->isEntityActive() && !m_pendingDestroySet.contains(item)) {
             item->onUpdate(dt);
         }
     }
@@ -313,8 +368,8 @@ void GameScene::runSingleStep(double dt)
 
     onAfterUpdate(dt);
 
-    m_isUpdating = false;
     flushPendingChanges();
+    m_isUpdating = false;
 
     emit frameUpdated(dt);
 }

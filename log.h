@@ -5,6 +5,8 @@
 
 #include <QDebug>
 
+#include <atomic>
+
 class GAMEGRAPHICSITEMSHARED_EXPORT Log
 {
 public:
@@ -46,7 +48,7 @@ public:
     }
 
 private:
-    static bool s_enabled;
+    static std::atomic<bool> s_enabled;
 };
 
 #endif // LOG_H

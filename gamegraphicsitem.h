@@ -15,10 +15,12 @@
 #include <QPointF>
 #include <QPointer>
 #include <QPropertyAnimation>
+#include <QRectF>
 #include <QString>
 #include <QTimer>
 #include <QVector>
 
+#include <cstdint>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -46,6 +48,9 @@ public:
     GameGraphicsItem(QObject *parent, const QString &imgSrc, const QPointF &pos);
     ~GameGraphicsItem() override;
 
+    // Monotonically unique ID per entity instance (prevents pointer-address ABA in CollisionSystem).
+    uint64_t entityId() const;
+
     // Entity lifecycle hooks (invoked by GameScene)
     virtual void onCreate();
     virtual void onUpdate(double dt);
@@ -70,8 +75,8 @@ public:
                       "T must derive from GameComponent");
         auto comp = std::make_unique<T>(std::forward<Args>(args)...);
         T *raw = comp.get();
-        raw->onAttach(this);
         m_components.push_back(std::move(comp));
+        raw->onAttach(this);
         return raw;
     }
 
@@ -94,9 +99,14 @@ public:
         static_assert(std::is_base_of<GameComponent, T>::value,
                       "T must derive from GameComponent");
         for (auto it = m_components.begin(); it != m_components.end(); ++it) {
-            if (dynamic_cast<T *>(it->get()) != nullptr) {
+            if (*it && dynamic_cast<T *>(it->get()) != nullptr) {
                 (*it)->onDetach();
-                m_components.erase(it);
+                if (m_updatingComponents) {
+                    it->reset();
+                    m_needsComponentCompact = true;
+                } else {
+                    m_components.erase(it);
+                }
                 return true;
             }
         }
@@ -126,6 +136,7 @@ public:
     void clearCustomShape();
     void enableSpriteCache(bool enabled);
 
+    QRectF boundingRect() const override;
     QPainterPath shape() const override;
 
     // Frame & phase animation API
@@ -232,23 +243,30 @@ private:
     friend class GameScene;
     void setGameScene(GameScene *scene);
 
-    void initTimers();
+    QTimer *ensureAnimTimer();
+    QTimer *ensureCollideTimer();
     void checkCollisions();
     bool intersectsTarget(const GameGraphicsItem *other) const;
-    void refreshOpaqueShape(const QString &key);
+    void refreshOpaqueShape(const QString &key, int frameIdx = -1);
     QString buildFramePath(int frameIndex) const;
     static SharedPixmap loadCachedPixmap(const QString &path);
 
+    uint64_t m_entityId = 0;
     QPointer<GameScene> m_gameScene;
     bool m_entityActive = true;
     QString m_tag;
 
     std::vector<std::unique_ptr<GameComponent>> m_components;
+    bool m_updatingComponents = false;
+    bool m_needsComponentCompact = false;
+
     Collider m_collider;
 
     SharedPixmap m_currentSharedPixmap;
+    QString m_currentShapeKey;
     QVector<SharedPixmap> m_sharedFrames;
     QVector<QPixmap> m_frames;
+    QVector<SharedPainterPath> m_frameOpaqueShapes;
 
     bool m_opaqueHitTesting = false;
     int m_alphaThreshold = 16;

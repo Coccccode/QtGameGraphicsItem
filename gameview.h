@@ -28,6 +28,11 @@ public:
     void applyPerformancePreset(PerformancePreset preset);
     PerformancePreset performancePreset() const;
 
+    // When enabled (default in DynamicAction/Balanced), arrow/space/page keys are consumed
+    // rather than forwarded to QAbstractScrollArea scrolling.
+    void setConsumeNavigationKeys(bool consume);
+    bool consumeNavigationKeys() const;
+
     // Continuous keyboard state polling for smooth frame-based movement inside onUpdate(dt).
     bool isKeyPressed(int key) const;
     QSet<int> pressedKeys() const;
@@ -42,7 +47,10 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
+    static bool isNavigationKey(int key);
+
     PerformancePreset m_preset = PerformancePreset::DynamicAction;
+    bool m_consumeNavKeys = true;
     QSet<int> m_pressedKeys;
     QElapsedTimer m_fpsTimer;
     int m_fpsFrameCount = 0;

@@ -40,17 +40,20 @@ void GameView::applyPerformancePreset(PerformancePreset preset)
         setCacheMode(QGraphicsView::CacheNone);
         setOptimizationFlag(QGraphicsView::DontAdjustForAntialiasing, true);
         setRenderHints(QPainter::SmoothPixmapTransform);
+        m_consumeNavKeys = true;
         break;
     case PerformancePreset::Balanced:
         setViewportUpdateMode(QGraphicsView::SmartViewportUpdate);
         setCacheMode(QGraphicsView::CacheBackground);
         setOptimizationFlag(QGraphicsView::DontAdjustForAntialiasing, true);
         setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        m_consumeNavKeys = true;
         break;
     case PerformancePreset::StaticScene:
         setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
         setCacheMode(QGraphicsView::CacheBackground);
         setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        m_consumeNavKeys = false;
         break;
     }
 }
@@ -58,6 +61,34 @@ void GameView::applyPerformancePreset(PerformancePreset preset)
 GameView::PerformancePreset GameView::performancePreset() const
 {
     return m_preset;
+}
+
+void GameView::setConsumeNavigationKeys(bool consume)
+{
+    m_consumeNavKeys = consume;
+}
+
+bool GameView::consumeNavigationKeys() const
+{
+    return m_consumeNavKeys;
+}
+
+bool GameView::isNavigationKey(int key)
+{
+    switch (key) {
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown:
+    case Qt::Key_Home:
+    case Qt::Key_End:
+    case Qt::Key_Space:
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool GameView::isKeyPressed(int key) const
@@ -85,6 +116,10 @@ void GameView::keyPressEvent(QKeyEvent *event)
     if (!event->isAutoRepeat()) {
         m_pressedKeys.insert(event->key());
     }
+    if (m_consumeNavKeys && isNavigationKey(event->key())) {
+        event->accept();
+        return;
+    }
     QGraphicsView::keyPressEvent(event);
 }
 
@@ -92,6 +127,10 @@ void GameView::keyReleaseEvent(QKeyEvent *event)
 {
     if (!event->isAutoRepeat()) {
         m_pressedKeys.remove(event->key());
+    }
+    if (m_consumeNavKeys && isNavigationKey(event->key())) {
+        event->accept();
+        return;
     }
     QGraphicsView::keyReleaseEvent(event);
 }

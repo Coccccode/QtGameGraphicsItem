@@ -73,17 +73,24 @@ private slots:
     void onLoopTick();
 
 private:
+    enum class PendingOpKind
+    {
+        Spawn,
+        Destroy
+    };
+
+    struct PendingOp
+    {
+        PendingOpKind kind = PendingOpKind::Spawn;
+        QPointer<GameGraphicsItem> item;
+        bool deleteObject = true;
+    };
+
     void initScene();
     void runSingleStep(double dt);
     void flushPendingChanges();
     void attachEntityImmediate(GameGraphicsItem *item);
     void detachEntityImmediate(GameGraphicsItem *item, bool deleteObject);
-
-    struct PendingRemoval
-    {
-        QPointer<GameGraphicsItem> item;
-        bool deleteObject = true;
-    };
 
     QTimer *m_loopTimer = nullptr;
     QElapsedTimer m_elapsedTimer;
@@ -98,8 +105,9 @@ private:
 
     QVector<GameGraphicsItem *> m_entities;
     QSet<GameGraphicsItem *> m_entitySet;
-    QVector<QPointer<GameGraphicsItem>> m_pendingAdd;
-    QVector<PendingRemoval> m_pendingRemove;
+    QVector<QPointer<GameGraphicsItem>> m_stepSnapshot;
+    QVector<PendingOp> m_pendingOps;
+    QSet<GameGraphicsItem *> m_pendingDestroySet;
 
     CollisionSystem m_collisionSystem;
 };

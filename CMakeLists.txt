@@ -14,6 +14,8 @@ option(BUILD_SHARED_LIBS "Build GameGraphicsItem as a shared library" ON)
 option(GAMEGRAPHICSITEM_BUILD_TESTS "Build unit tests" ON)
 option(GAMEGRAPHICSITEM_BUILD_EXAMPLES "Build example applications (including Super Mario demo)" ON)
 
+include(GNUInstallDirs)
+
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets)
 
@@ -59,10 +61,14 @@ target_compile_definitions(GameGraphicsItem
         QT_DEPRECATED_WARNINGS
 )
 
+if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(GameGraphicsItem PUBLIC GAMEGRAPHICSITEM_STATIC)
+endif()
+
 target_include_directories(GameGraphicsItem
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-        $<INSTALL_INTERFACE:include/GameGraphicsItem>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/GameGraphicsItem>
 )
 
 target_link_libraries(GameGraphicsItem
@@ -75,6 +81,16 @@ target_link_libraries(GameGraphicsItem
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(GameGraphicsItem PRIVATE -Wall -Wextra)
 endif()
+
+install(TARGETS GameGraphicsItem
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+install(FILES ${GAMEGRAPHICSITEM_HEADERS}
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/GameGraphicsItem
+)
 
 if(GAMEGRAPHICSITEM_BUILD_EXAMPLES)
     add_subdirectory(examples/super_mario_demo)

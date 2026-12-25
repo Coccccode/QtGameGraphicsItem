@@ -67,18 +67,28 @@ bool QGraphicsBackgroundScene::smoothTransform() const
 
 void QGraphicsBackgroundScene::drawBackground(QPainter *painter, const QRectF &rect)
 {
+    // Always fill with scene background brush first so KeepAspectRatio margins never leave ghost pixels.
+    QGraphicsScene::drawBackground(painter, rect);
+
     if (m_backgroundPixmap.isNull()) {
-        QGraphicsScene::drawBackground(painter, rect);
         return;
     }
 
-    QRectF targetRect = rect;
+    QRectF targetRect = sceneRect().isEmpty() ? rect : sceneRect();
     const auto viewList = views();
     if (!viewList.isEmpty()) {
-        // Compute viewport bounds in scene coordinates to avoid ghosting when dragging items.
-        QGraphicsView *pView = viewList.first();
-        const QRect contentRect = pView->viewport()->contentsRect();
-        targetRect = pView->mapToScene(contentRect).boundingRect();
+        QGraphicsView *activeView = nullptr;
+        for (QGraphicsView *v : viewList) {
+            if (v && v->viewport() == painter->device()) {
+                activeView = v;
+                break;
+            }
+        }
+        if (!activeView) {
+            activeView = viewList.first();
+        }
+        const QRect contentRect = activeView->viewport()->contentsRect();
+        targetRect = activeView->mapToScene(contentRect).boundingRect();
     }
 
     painter->save();

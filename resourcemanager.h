@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QRect>
 #include <QString>
 #include <QVector>
 
@@ -20,6 +21,8 @@ public:
     ResourceManager() = default;
     ~ResourceManager() = default;
 
+    // Singleton cache. Automatically registers a Qt post-routine to clear cached QPixmaps
+    // before QGuiApplication shuts down. Avoid storing SharedPixmap handles in static/global variables.
     static ResourceManager &instance();
 
     SharedPixmap loadPixmap(const QString &path);

@@ -1,14 +1,32 @@
 #include "resourcemanager.h"
 #include "mathcustom.h"
 
-#include <QBitmap>
+#include <QCoreApplication>
 #include <QImage>
 #include <QRegion>
 #include <QTransform>
 
+#include <atomic>
+
+namespace {
+std::atomic<bool> g_postRoutineRegistered{false};
+
+void cleanupGlobalResourceManager()
+{
+    ResourceManager::instance().clearAll();
+    g_postRoutineRegistered.store(false);
+}
+} // namespace
+
 ResourceManager &ResourceManager::instance()
 {
     static ResourceManager s_instance;
+    if (QCoreApplication::instance() != nullptr) {
+        bool expected = false;
+        if (g_postRoutineRegistered.compare_exchange_strong(expected, true)) {
+            qAddPostRoutine(cleanupGlobalResourceManager);
+        }
+    }
     return s_instance;
 }
 
@@ -100,7 +118,12 @@ SharedPixmap ResourceManager::slicePixmap(const QString &sheetKey,
         return nullptr;
     }
 
-    QPixmap sub = sheet->copy(rect);
+    const QRect clamped = rect.intersected(sheet->rect());
+    if (clamped.isEmpty()) {
+        return nullptr;
+    }
+
+    QPixmap sub = sheet->copy(clamped);
     if (mirrorX) {
         sub = sub.transformed(QTransform::fromScale(-1.0, 1.0), Qt::FastTransformation);
     }
@@ -165,7 +188,8 @@ SharedPainterPath ResourceManager::opaqueShapeForPixmap(const QString &key,
     const int height = image.height();
     const int threshold = MathCustom::clamp(alphaThreshold, 1, 255);
 
-    QRegion opaqueRegion;
+    QVector<QRect> rects;
+    rects.reserve(height);
     for (int y = 0; y < height; ++y) {
         const auto *scanLine = reinterpret_cast<const QRgb *>(image.constScanLine(y));
         int runStart = -1;
@@ -174,16 +198,18 @@ SharedPainterPath ResourceManager::opaqueShapeForPixmap(const QString &key,
             if (opaque && runStart < 0) {
                 runStart = x;
             } else if (!opaque && runStart >= 0) {
-                opaqueRegion += QRect(runStart, y, x - runStart, 1);
+                rects.append(QRect(runStart, y, x - runStart, 1));
                 runStart = -1;
             }
         }
         if (runStart >= 0) {
-            opaqueRegion += QRect(runStart, y, width - runStart, 1);
+            rects.append(QRect(runStart, y, width - runStart, 1));
         }
     }
 
-    if (!opaqueRegion.isEmpty()) {
+    if (!rects.isEmpty()) {
+        QRegion opaqueRegion;
+        opaqueRegion.setRects(rects.constData(), rects.size());
         path->addRegion(opaqueRegion);
     }
 

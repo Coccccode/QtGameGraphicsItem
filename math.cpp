@@ -25,7 +25,7 @@ int MathCustom::randomA(int min, int max)
 
 double MathCustom::randomDouble(double min, double max)
 {
-    if (qFuzzyCompare(min, max)) {
+    if (qFuzzyIsNull(max - min)) {
         return min;
     }
     if (min > max) {

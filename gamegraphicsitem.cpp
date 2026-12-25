@@ -5,8 +5,14 @@
 #include <QDebug>
 #include <QtMath>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <utility>
+
+namespace {
+std::atomic<uint64_t> g_nextEntityId{1};
+} // namespace
 
 int GameGraphicsItem::startIndex = 1;
 
@@ -25,16 +31,16 @@ GameGraphicsItem::GameGraphicsItem(QObject *parent,
     , imgSrc(imgSrc)
     , isStringNum(isStringNum)
     , phase(list)
+    , m_entityId(g_nextEntityId.fetch_add(1, std::memory_order_relaxed))
     , m_collider(this)
 {
     this->setPos(pos);
     this->setFlag(QGraphicsItem::ItemUsesExtendedStyleOption, true);
     animation.setTargetObject(this);
-    initTimers();
 
     if (!this->isStatic) {
         if (this->imgCount > 0) {
-            animTimer->start(this->animTime);
+            ensureAnimTimer()->start(this->animTime);
         }
     } else if (!this->imgSrc.isEmpty()) {
         setSharedPixmap(loadCachedPixmap(this->imgSrc), this->imgSrc);
@@ -51,16 +57,36 @@ GameGraphicsItem::~GameGraphicsItem()
     clearComponents();
 }
 
+uint64_t GameGraphicsItem::entityId() const
+{
+    return m_entityId;
+}
+
 void GameGraphicsItem::onCreate()
 {
 }
 
 void GameGraphicsItem::onUpdate(double dt)
 {
-    for (const auto &comp : m_components) {
+    if (m_components.empty()) {
+        return;
+    }
+
+    m_updatingComponents = true;
+    for (std::size_t i = 0; i < m_components.size(); ++i) {
+        GameComponent *comp = m_components[i].get();
         if (comp && comp->isEnabled()) {
             comp->onUpdate(dt);
         }
+    }
+    m_updatingComponents = false;
+
+    if (m_needsComponentCompact) {
+        m_components.erase(
+            std::remove_if(m_components.begin(), m_components.end(),
+                           [](const std::unique_ptr<GameComponent> &ptr) { return !ptr; }),
+            m_components.end());
+        m_needsComponentCompact = false;
     }
 }
 
@@ -117,7 +143,13 @@ void GameGraphicsItem::setGameScene(GameScene *scene)
 
 int GameGraphicsItem::componentCount() const
 {
-    return static_cast<int>(m_components.size());
+    int count = 0;
+    for (const auto &comp : m_components) {
+        if (comp) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 void GameGraphicsItem::clearComponents()
@@ -127,35 +159,47 @@ void GameGraphicsItem::clearComponents()
             comp->onDetach();
         }
     }
-    m_components.clear();
+    if (m_updatingComponents) {
+        for (auto &comp : m_components) {
+            comp.reset();
+        }
+        m_needsComponentCompact = true;
+    } else {
+        m_components.clear();
+    }
 }
 
 void GameGraphicsItem::setCollider(const Collider &collider)
 {
+    prepareGeometryChange();
     m_collider = collider;
     m_collider.setOwner(this);
 }
 
 void GameGraphicsItem::setCircleCollider(qreal radius, const QPointF &offset)
 {
+    prepareGeometryChange();
     m_collider.setOwner(this);
     m_collider.setCircle(radius, offset);
 }
 
 void GameGraphicsItem::setRectCollider(const QRectF &rect)
 {
+    prepareGeometryChange();
     m_collider.setOwner(this);
     m_collider.setRect(rect);
 }
 
 void GameGraphicsItem::setPolygonCollider(const QPolygonF &polygon)
 {
+    prepareGeometryChange();
     m_collider.setOwner(this);
     m_collider.setPolygon(polygon);
 }
 
 void GameGraphicsItem::clearCollider()
 {
+    prepareGeometryChange();
     m_collider = Collider(this);
 }
 
@@ -177,11 +221,15 @@ bool GameGraphicsItem::hasCollider() const
 void GameGraphicsItem::setSharedPixmap(const SharedPixmap &pixmap, const QString &shapeKey)
 {
     m_currentSharedPixmap = pixmap;
+    m_currentShapeKey = shapeKey;
     if (pixmap && !pixmap->isNull()) {
         this->setPixmap(*pixmap);
         if (m_opaqueHitTesting) {
             refreshOpaqueShape(shapeKey);
         }
+    } else {
+        this->setPixmap(QPixmap());
+        m_cachedOpaqueShape.reset();
     }
 }
 
@@ -193,12 +241,23 @@ SharedPixmap GameGraphicsItem::sharedPixmap() const
 void GameGraphicsItem::setSharedFrames(const QVector<SharedPixmap> &frames)
 {
     m_frames.clear();
+    m_frameOpaqueShapes.clear();
     m_sharedFrames = frames;
     imgCount = frames.size();
     isStatic = frames.size() <= 1;
     index = 0;
+    if (isStatic && animTimer && animTimer->isActive()) {
+        animTimer->stop();
+    }
     if (!frames.isEmpty() && frames.first()) {
-        setSharedPixmap(frames.first());
+        m_currentSharedPixmap = frames.first();
+        m_currentShapeKey.clear();
+        this->setPixmap(*m_currentSharedPixmap);
+        if (m_opaqueHitTesting) {
+            refreshOpaqueShape(QString(), 0);
+        }
+    } else {
+        setSharedPixmap(nullptr);
     }
 }
 
@@ -206,8 +265,10 @@ void GameGraphicsItem::setOpaqueHitTesting(bool enabled, int alphaThreshold)
 {
     m_opaqueHitTesting = enabled;
     m_alphaThreshold = alphaThreshold;
+    m_frameOpaqueShapes.clear();
     if (enabled) {
-        refreshOpaqueShape(imgSrc);
+        const QString effectiveKey = !m_currentShapeKey.isEmpty() ? m_currentShapeKey : imgSrc;
+        refreshOpaqueShape(effectiveKey);
     } else {
         m_cachedOpaqueShape.reset();
     }
@@ -218,27 +279,42 @@ bool GameGraphicsItem::isOpaqueHitTestingEnabled() const
     return m_opaqueHitTesting;
 }
 
-void GameGraphicsItem::refreshOpaqueShape(const QString &key)
+void GameGraphicsItem::refreshOpaqueShape(const QString &key, int frameIdx)
 {
+    if (frameIdx >= 0 && frameIdx < m_frameOpaqueShapes.size() && m_frameOpaqueShapes.at(frameIdx)) {
+        m_cachedOpaqueShape = m_frameOpaqueShapes.at(frameIdx);
+        return;
+    }
+
     const QPixmap current = this->pixmap();
     if (current.isNull()) {
         m_cachedOpaqueShape.reset();
         return;
     }
+
     const QString cacheKey = key.isEmpty()
         ? QString()
         : key + QStringLiteral("#alpha_") + QString::number(m_alphaThreshold);
     m_cachedOpaqueShape = ResourceManager::instance().opaqueShapeForPixmap(cacheKey, current, m_alphaThreshold);
+
+    if (frameIdx >= 0) {
+        if (m_frameOpaqueShapes.size() <= frameIdx) {
+            m_frameOpaqueShapes.resize(frameIdx + 1);
+        }
+        m_frameOpaqueShapes[frameIdx] = m_cachedOpaqueShape;
+    }
 }
 
 void GameGraphicsItem::setCustomShape(const QPainterPath &path)
 {
+    prepareGeometryChange();
     m_customShape = path;
     m_hasCustomShape = true;
 }
 
 void GameGraphicsItem::clearCustomShape()
 {
+    prepareGeometryChange();
     m_customShape = QPainterPath();
     m_hasCustomShape = false;
 }
@@ -246,6 +322,18 @@ void GameGraphicsItem::clearCustomShape()
 void GameGraphicsItem::enableSpriteCache(bool enabled)
 {
     setCacheMode(enabled ? QGraphicsItem::DeviceCoordinateCache : QGraphicsItem::NoCache);
+}
+
+QRectF GameGraphicsItem::boundingRect() const
+{
+    QRectF rect = QGraphicsPixmapItem::boundingRect();
+    if (m_hasCustomShape) {
+        rect = rect.isNull() ? m_customShape.boundingRect() : rect.united(m_customShape.boundingRect());
+    } else if (m_collider.shapeType() != Collider::ShapeType::None) {
+        const QRectF colRect = m_collider.localBounds();
+        rect = rect.isNull() ? colRect : rect.united(colRect);
+    }
+    return rect;
 }
 
 QPainterPath GameGraphicsItem::shape() const
@@ -262,15 +350,24 @@ QPainterPath GameGraphicsItem::shape() const
     return QGraphicsPixmapItem::shape();
 }
 
-void GameGraphicsItem::initTimers()
+QTimer *GameGraphicsItem::ensureAnimTimer()
 {
-    animTimer = new QTimer(this);
-    animTimer->setInterval(animTime);
-    connect(animTimer, &QTimer::timeout, this, &GameGraphicsItem::playAnimation);
+    if (!animTimer) {
+        animTimer = new QTimer(this);
+        animTimer->setInterval(animTime);
+        connect(animTimer, &QTimer::timeout, this, &GameGraphicsItem::playAnimation);
+    }
+    return animTimer;
+}
 
-    collideTimer = new QTimer(this);
-    collideTimer->setInterval(m_collideInterval);
-    connect(collideTimer, &QTimer::timeout, this, &GameGraphicsItem::checkCollisions);
+QTimer *GameGraphicsItem::ensureCollideTimer()
+{
+    if (!collideTimer) {
+        collideTimer = new QTimer(this);
+        collideTimer->setInterval(m_collideInterval);
+        connect(collideTimer, &QTimer::timeout, this, &GameGraphicsItem::checkCollisions);
+    }
+    return collideTimer;
 }
 
 QString GameGraphicsItem::buildFramePath(int frameIndex) const
@@ -323,14 +420,14 @@ void GameGraphicsItem::log(int index)
 
 bool GameGraphicsItem::nextPhase()
 {
-    if (isStatic || !animTimer || imgCount <= 0) {
+    if (isStatic || imgCount <= 0) {
         return false;
     }
 
     incremental = 1;
     if (index + startIndex < imgCount) {
         isStart = true;
-        animTimer->start(animTime);
+        ensureAnimTimer()->start(animTime);
         if (phase.length() >= 2 && index + startIndex == phase[phase.length() - 2]) {
             return false;
         }
@@ -341,10 +438,10 @@ bool GameGraphicsItem::nextPhase()
 
 bool GameGraphicsItem::backPhase()
 {
-    if (isStatic || !animTimer || imgCount <= 0) {
+    if (isStatic || imgCount <= 0) {
         return false;
     }
-    if (!animTimer->isActive() && index <= 0) {
+    if ((!animTimer || !animTimer->isActive()) && index <= 0) {
         return false;
     }
 
@@ -353,8 +450,9 @@ bool GameGraphicsItem::backPhase()
     }
     incremental = -1;
     isStart = true;
-    animTimer->stop();
-    animTimer->start(animTime);
+    QTimer *timer = ensureAnimTimer();
+    timer->stop();
+    timer->start(animTime);
     return true;
 }
 
@@ -366,7 +464,9 @@ void GameGraphicsItem::playAnimation()
 
     if (!phase.isEmpty() && phaseIndex == 0) {
         phaseIndex += 1;
-        animTimer->stop();
+        if (animTimer) {
+            animTimer->stop();
+        }
     }
 
     if (isLog) {
@@ -384,7 +484,9 @@ void GameGraphicsItem::playAnimation()
         if (phaseIndex + incremental >= 1) {
             phaseIndex += incremental;
         }
-        animTimer->stop();
+        if (animTimer) {
+            animTimer->stop();
+        }
         emit phaseEnd(phaseIndex - 1);
     }
 
@@ -397,7 +499,7 @@ void GameGraphicsItem::playAnimation()
             index = 0;
             incremental = 1;
             phaseIndex = 1;
-        } else {
+        } else if (animTimer) {
             animTimer->stop();
         }
     }
@@ -425,29 +527,49 @@ bool GameGraphicsItem::intersectsTarget(const GameGraphicsItem *other) const
 
 void GameGraphicsItem::checkCollisions()
 {
+    QPointer<GameGraphicsItem> self(this);
     bool hasTargets = false;
 
     if (collideItem) {
         hasTargets = true;
-        if (intersectsTarget(collideItem.data())) {
-            onCollisionEnter(collideItem.data());
+        GameGraphicsItem *target = collideItem.data();
+        if (intersectsTarget(target)) {
+            onCollisionEnter(target);
+            if (!self) {
+                return;
+            }
         }
     }
 
-    for (auto it = m_collideItems.begin(); it != m_collideItems.end();) {
-        if (it->isNull()) {
-            it = m_collideItems.erase(it);
+    // Snapshot before invoking callbacks so slots mutating m_collideItems cannot invalidate iterators.
+    const QList<QPointer<GameGraphicsItem>> snapshot = m_collideItems;
+    for (const QPointer<GameGraphicsItem> &entry : snapshot) {
+        if (!self) {
+            return;
+        }
+        if (entry.isNull()) {
             continue;
         }
         hasTargets = true;
-        GameGraphicsItem *target = it->data();
+        GameGraphicsItem *target = entry.data();
         if (target != collideItem.data() && intersectsTarget(target)) {
             onCollisionEnter(target);
+            if (!self) {
+                return;
+            }
         }
-        ++it;
     }
 
-    if (!hasTargets && collideTimer) {
+    // Prune dead QPointer entries safely after callback dispatch.
+    for (auto it = m_collideItems.begin(); it != m_collideItems.end();) {
+        if (it->isNull()) {
+            it = m_collideItems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (!hasTargets && !collideItem && m_collideItems.isEmpty() && collideTimer) {
         collideTimer->stop();
     }
 }
@@ -497,8 +619,9 @@ void GameGraphicsItem::setCollideItem(GameGraphicsItem *value)
 {
     collideItem = value;
     if (collideItem) {
-        if (collideTimer && !collideTimer->isActive()) {
-            collideTimer->start(m_collideInterval);
+        QTimer *timer = ensureCollideTimer();
+        if (!timer->isActive()) {
+            timer->start(m_collideInterval);
         }
     } else if (m_collideItems.isEmpty() && collideTimer) {
         collideTimer->stop();
@@ -516,8 +639,9 @@ void GameGraphicsItem::addCollideItem(GameGraphicsItem *value)
         }
     }
     m_collideItems.append(QPointer<GameGraphicsItem>(value));
-    if (collideTimer && !collideTimer->isActive()) {
-        collideTimer->start(m_collideInterval);
+    QTimer *timer = ensureCollideTimer();
+    if (!timer->isActive()) {
+        timer->start(m_collideInterval);
     }
 }
 
@@ -577,7 +701,11 @@ void GameGraphicsItem::SetPixmap()
 {
     if (!m_sharedFrames.isEmpty()) {
         if (index >= 0 && index < m_sharedFrames.size() && m_sharedFrames.at(index)) {
-            setSharedPixmap(m_sharedFrames.at(index));
+            m_currentSharedPixmap = m_sharedFrames.at(index);
+            this->setPixmap(*m_currentSharedPixmap);
+            if (m_opaqueHitTesting) {
+                refreshOpaqueShape(QString(), index);
+            }
         }
         return;
     }
@@ -586,7 +714,7 @@ void GameGraphicsItem::SetPixmap()
         if (index >= 0 && index < m_frames.size()) {
             this->setPixmap(m_frames.at(index));
             if (m_opaqueHitTesting) {
-                refreshOpaqueShape(QString());
+                refreshOpaqueShape(QString(), index);
             }
         }
         return;
@@ -632,8 +760,11 @@ QList<int> GameGraphicsItem::getPhase() const
 void GameGraphicsItem::start()
 {
     isStart = true;
-    if (!isStatic && animTimer && imgCount > 0 && !animTimer->isActive()) {
-        animTimer->start(animTime);
+    if (!isStatic && imgCount > 0) {
+        QTimer *timer = ensureAnimTimer();
+        if (!timer->isActive()) {
+            timer->start(animTime);
+        }
     }
 }
 
@@ -717,22 +848,36 @@ bool GameGraphicsItem::isAnime() const
 void GameGraphicsItem::setFrames(const QVector<QPixmap> &frames)
 {
     m_sharedFrames.clear();
+    m_frameOpaqueShapes.clear();
     m_frames = frames;
     imgCount = frames.size();
     isStatic = frames.size() <= 1;
     index = 0;
+    if (isStatic && animTimer && animTimer->isActive()) {
+        animTimer->stop();
+    }
     if (!frames.isEmpty()) {
         this->setPixmap(frames.first());
         if (m_opaqueHitTesting) {
-            refreshOpaqueShape(QString());
+            refreshOpaqueShape(QString(), 0);
         }
+    } else {
+        this->setPixmap(QPixmap());
+        m_cachedOpaqueShape.reset();
     }
 }
 
 void GameGraphicsItem::clearFrames()
 {
+    if (animTimer && animTimer->isActive()) {
+        animTimer->stop();
+    }
     m_frames.clear();
     m_sharedFrames.clear();
+    m_frameOpaqueShapes.clear();
+    imgCount = 0;
+    index = 0;
+    isStatic = true;
 }
 
 void GameGraphicsItem::preloadFrames() const

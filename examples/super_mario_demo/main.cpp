@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include <QFont>
+#include <QFontDatabase>
 #include <QGraphicsPixmapItem>
 #include <QImage>
 #include <QKeyEvent>
@@ -17,6 +18,7 @@
 #include <QPixmap>
 #include <QStringList>
 #include <QTimer>
+#include <QtMath>
 
 #include <algorithm>
 #include <cmath>
@@ -37,6 +39,14 @@ constexpr qreal kGravity = 2100.0;
 
 inline qreal tileX(double col) { return col * static_cast<qreal>(kTile); }
 inline qreal tileY(double rowsAboveGround) { return kGroundY - rowsAboveGround * static_cast<qreal>(kTile); }
+
+inline QFont retroMonoFont(int pointSize)
+{
+    QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    f.setPointSize(pointSize);
+    f.setBold(true);
+    return f;
+}
 
 enum CollisionLayer : uint32_t
 {
@@ -218,7 +228,7 @@ public:
         QPixmap pm(84, 24);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
-        p.setFont(QFont(QStringLiteral("Monospace"), 12, QFont::Bold));
+        p.setFont(retroMonoFont(12));
         p.setPen(Qt::black);
         p.drawText(pm.rect().translated(2, 2), Qt::AlignCenter, text);
         p.setPen(color);
@@ -280,7 +290,9 @@ public:
         setPos(pos);
         setRectCollider(QRectF(0.0, 0.0, kTile, kTile));
         collider()->setLayer(LayerSolid);
-        collider()->setMask(LayerPlayer | LayerEnemy | LayerPowerup | LayerFireball);
+        // Solid terrain is resolved directly via axis-separated physics, so mask=0 keeps 100+ static
+        // blocks out of CollisionSystem's per-frame broad-phase sort.
+        collider()->setMask(0u);
         setTag(QStringLiteral("solid"));
         setZValue(2);
 
@@ -982,7 +994,7 @@ public:
         m_onGround = true;
     }
 
-    void updateTimersAndInput(double dt, GameView *view)
+    void updateTimersAndInput(double dt, GameView *view, const QVector<QPointer<WorldBlock>> &solids)
     {
         if (m_fireCooldown > 0.0) {
             m_fireCooldown -= dt;
@@ -1073,11 +1085,26 @@ public:
 
         const bool wantCrouch = down && m_onGround && isBigOrFire();
         if (wantCrouch != m_crouching) {
-            const qreal footY = y() + pixmap().height();
-            m_crouching = wantCrouch;
-            updateNormalSprite(0.0, false);
-            setY(footY - pixmap().height());
-            updateColliderForCurrentPose();
+            bool canSwitch = true;
+            if (!wantCrouch && m_crouching) {
+                // Verify standing head clearance before uncrouching under a 1-tile ceiling!
+                const qreal footY = y() + pixmap().height();
+                const QRectF standBox(x() + 8.0, footY - 88.0, 32.0, 88.0);
+                for (const QPointer<WorldBlock> &s : solids) {
+                    if (s && s->isEntityActive() && s->isSolidForSideAndTop()
+                        && standBox.intersects(s->collider()->worldBounds())) {
+                        canSwitch = false;
+                        break;
+                    }
+                }
+            }
+            if (canSwitch) {
+                const qreal footY = y() + pixmap().height();
+                m_crouching = wantCrouch;
+                updateNormalSprite(0.0, false);
+                setY(footY - pixmap().height());
+                updateColliderForCurrentPose();
+            }
         }
 
         const qreal maxSpeed = sprint ? 420.0 : 300.0;
@@ -1159,10 +1186,11 @@ private:
         if (!pix || pix->isNull()) {
             return;
         }
+        const bool hadPixmap = !pixmap().isNull();
         const qreal oldBottom = y() + pixmap().height();
         m_currentSpriteKey = key;
         setSharedPixmap(pix);
-        if (preserveBottom && oldBottom > 0.0) {
+        if (preserveBottom && hadPixmap) {
             setY(oldBottom - pix->height());
         }
     }
@@ -1251,6 +1279,7 @@ public:
               },
               nullptr,
               [](FireballItem *fb) {
+                  fb->stop();
                   fb->setVisible(false);
                   fb->setEntityActive(false);
               },
@@ -1305,6 +1334,7 @@ public:
         m_lives = 3;
         m_courseClear = false;
         m_gameOver = false;
+        m_respawnScheduled = false;
         m_cameraX = 0.0;
         m_deathDelay = 0.0;
         setPaused(false);
@@ -1313,6 +1343,7 @@ public:
 
     void respawnAfterDeath()
     {
+        m_respawnScheduled = false;
         --m_lives;
         if (m_lives <= 0) {
             m_gameOver = true;
@@ -1355,7 +1386,7 @@ protected:
         }
         m_fireHeld = firePressed;
 
-        m_player->updateTimersAndInput(dt, m_view);
+        m_player->updateTimersAndInput(dt, m_view.data(), m_solids);
     }
 
     void onAfterUpdate(double dt) override
@@ -1372,7 +1403,8 @@ protected:
         // Handle death sequence
         if (m_player->actionState() == MarioPlayer::ActionState::Dead) {
             m_deathDelay -= dt;
-            if (m_deathDelay <= 0.0) {
+            if (m_deathDelay <= 0.0 && !m_respawnScheduled) {
+                m_respawnScheduled = true;
                 QTimer::singleShot(0, this, &World11Scene::respawnAfterDeath);
             }
             return;
@@ -1488,8 +1520,7 @@ protected:
         const int vpH = m_view->viewport()->height();
         painter->fillRect(0, 0, vpW, 54, QColor(0, 0, 0, 120));
 
-        QFont hudFont(QStringLiteral("Monospace"), 12, QFont::Bold);
-        painter->setFont(hudFont);
+        painter->setFont(retroMonoFont(12));
         painter->setPen(Qt::white);
 
         const QString powerLabel = !m_player ? QStringLiteral("SMALL")
@@ -1532,11 +1563,11 @@ protected:
         if (m_courseClear || m_gameOver) {
             const QRect vp = m_view->viewport()->rect();
             painter->fillRect(vp, QColor(0, 0, 0, 145));
-            painter->setFont(QFont(QStringLiteral("Monospace"), 32, QFont::Bold));
+            painter->setFont(retroMonoFont(32));
             painter->setPen(m_courseClear ? QColor(255, 226, 66) : QColor(255, 88, 88));
             painter->drawText(vp.adjusted(0, -48, 0, -48), Qt::AlignCenter,
                               m_courseClear ? QStringLiteral("WORLD 1-1 CLEAR!") : QStringLiteral("GAME OVER"));
-            painter->setFont(QFont(QStringLiteral("Monospace"), 15, QFont::Bold));
+            painter->setFont(retroMonoFont(15));
             painter->setPen(Qt::white);
             painter->drawText(vp.adjusted(0, 18, 0, 18), Qt::AlignCenter,
                               QStringLiteral("FINAL SCORE: %1   |   COINS: %2   |   PRESS R TO PLAY AGAIN")
@@ -2009,7 +2040,7 @@ private:
         }
     }
 
-    GameView *m_view = nullptr;
+    QPointer<GameView> m_view;
     TimeTool *m_levelTimer = nullptr;
     MarioPlayer *m_player = nullptr;
     GameGraphicsItem *m_goalFlag = nullptr;
@@ -2027,6 +2058,7 @@ private:
     int m_lives = 3;
     bool m_courseClear = false;
     bool m_gameOver = false;
+    bool m_respawnScheduled = false;
     bool m_restartHeld = false;
     bool m_fireHeld = false;
     double m_deathDelay = 0.0;

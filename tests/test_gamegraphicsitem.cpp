@@ -13,10 +13,12 @@
 #include "resourcemanager.h"
 #include "timetool.h"
 
+#include <QFocusEvent>
 #include <QImage>
 #include <QPainter>
 #include <QPixmap>
 #include <QSignalSpy>
+#include <QtMath>
 
 #include <cmath>
 
@@ -96,6 +98,12 @@ private slots:
     void testGameSceneLifecycleDeferredMutationAndComponents();
     void testObjectPoolLifecycle();
     void testGameViewPresetsAndKeyPolling();
+
+    // Code review regression tests
+    void testColliderRotatedOBBAndPolygon();
+    void testCollisionSystemCallbackClearAndSingleSideRemove();
+    void testGameScenePendingOrderReentrancyAndBoundingRect();
+    void testObjectPoolSceneOwnershipSafety();
 };
 
 void TestGameGraphicsItem::testItemConstructorsAndSafeMethods()
@@ -302,6 +310,7 @@ void TestGameGraphicsItem::testTimeToolFormattingAndCountdown()
     QVERIFY(tool.isRunning());
     QTRY_COMPARE_WITH_TIMEOUT(endSpy.count(), 1, 500);
     QCOMPARE(secSpy.count(), 2);
+    QCOMPARE(tool.getTime(), 0);
     QVERIFY(!tool.isRunning());
 
     TimeTool::sleep(0);
@@ -360,14 +369,23 @@ void TestGameGraphicsItem::testGamePathTrajectories()
     QCOMPARE(quad.evaluate(3.0), QPointF(3.0, 11.0));
 
     GamePath circle;
-    circle.setCircleParams(QPointF(10.0, 20.0), 5.0, 0.0);
-    QCOMPARE(circle.getPos(), QPoint(15, 20));
+    circle.setCircleParams(QPointF(10.0, 20.0), 5.0, M_PI / 2.0);
+    QVERIFY(qFuzzyCompare(circle.getPosF().x(), 10.0));
+    QVERIFY(qFuzzyCompare(circle.getPosF().y(), 25.0));
     circle.advance(M_PI / 2.0);
+    circle.reset();
     QVERIFY(qFuzzyCompare(circle.getPosF().x(), 10.0));
     QVERIFY(qFuzzyCompare(circle.getPosF().y(), 25.0));
 
+    GamePath sine;
+    sine.setSineParams(10.0, 1.0, 5.0);
+    QVERIFY(qFuzzyCompare(sine.evaluate(0.0).y(), 5.0));
+    QVERIFY(qFuzzyCompare(sine.evaluate(M_PI / 2.0).y(), 15.0));
+
     GamePath waypoints;
     waypoints.setWaypoints({QPointF(0, 0), QPointF(10, 0), QPointF(10, 10)});
+    QCOMPARE(waypoints.evaluate(0.5), QPointF(10.0, 0.0));
+    QCOMPARE(waypoints.evaluate(0.75), QPointF(10.0, 5.0));
     QCOMPARE(waypoints.advance(5.0), QPointF(5.0, 0.0));
     QCOMPARE(waypoints.advance(10.0), QPointF(10.0, 5.0));
     QCOMPARE(waypoints.advance(20.0), QPointF(10.0, 10.0));
@@ -604,6 +622,253 @@ void TestGameGraphicsItem::testGameViewPresetsAndKeyPolling()
     QKeyEvent releaseEvt(QEvent::KeyRelease, Qt::Key_D, Qt::NoModifier);
     QCoreApplication::sendEvent(&view, &releaseEvt);
     QVERIFY(!view.isKeyPressed(Qt::Key_D));
+
+    // Verify navigation keys are consumed under DynamicAction and focusOut clears pressed keys
+    view.applyPerformancePreset(GameView::PerformancePreset::DynamicAction);
+    QVERIFY(view.consumeNavigationKeys());
+    QKeyEvent rightEvt(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+    QCoreApplication::sendEvent(&view, &rightEvt);
+    QVERIFY(view.isKeyPressed(Qt::Key_Right));
+    QFocusEvent focusOut(QEvent::FocusOut);
+    QCoreApplication::sendEvent(&view, &focusOut);
+    QVERIFY(!view.isKeyPressed(Qt::Key_Right));
+}
+
+void TestGameGraphicsItem::testColliderRotatedOBBAndPolygon()
+{
+    GameGraphicsItem a;
+    GameGraphicsItem b;
+    a.setRectCollider(QRectF(-10, -10, 20, 20));
+    b.setRectCollider(QRectF(-10, -10, 20, 20));
+
+    // Tangent axis-aligned edges intersect consistently (inclusive boundary)
+    a.setPos(0, 0);
+    b.setPos(20, 0);
+    QVERIFY(a.collider()->intersects(*b.collider()));
+
+    // 90-degree rotation is still axis-aligned
+    a.setRotation(90.0);
+    QVERIFY(a.collider()->isAxisAligned());
+
+    // 45-degree rotated OBBs: diagonal half-extent is 10*sqrt(2) ~= 14.14 -> at x=25 they overlap, at x=30 they don't
+    a.setRotation(45.0);
+    b.setRotation(45.0);
+    QVERIFY(!a.collider()->isAxisAligned());
+    b.setPos(25, 0);
+    QVERIFY(a.collider()->intersects(*b.collider()));
+    b.setPos(30, 0);
+    QVERIFY(!a.collider()->intersects(*b.collider()));
+
+    // Convex triangle vs Circle
+    QPolygonF tri;
+    tri << QPointF(0, -10) << QPointF(10, 10) << QPointF(-10, 10);
+    a.setRotation(0.0);
+    a.setPolygonCollider(tri);
+    b.setRotation(0.0);
+    b.setCircleCollider(5.0);
+    b.setPos(0, 12);
+    QVERIFY(a.collider()->intersects(*b.collider()));
+    b.setPos(0, 20);
+    QVERIFY(!a.collider()->intersects(*b.collider()));
+}
+
+void TestGameGraphicsItem::testCollisionSystemCallbackClearAndSingleSideRemove()
+{
+    CollisionSystem sys;
+    int exitCount = 0;
+
+    GameGraphicsItem a;
+    GameGraphicsItem b;
+    QVERIFY(a.entityId() != b.entityId());
+    a.setCircleCollider(10.0);
+    b.setCircleCollider(10.0);
+    a.setPos(0, 0);
+    b.setPos(5, 0);
+
+    // Callback calling sys.clear() during Exit must NOT invalidate iterators or crash
+    sys.setOnCollisionExit([&](GameGraphicsItem *, GameGraphicsItem *) {
+        ++exitCount;
+        sys.clear();
+    });
+
+    QVector<GameGraphicsItem *> list{&a, &b};
+    sys.update(list);
+    QCOMPARE(sys.activeCollisionCount(), 1);
+
+    // Removing b notifies surviving partner a via Exit
+    sys.removeItem(&b);
+    QCOMPARE(exitCount, 1);
+    QCOMPARE(sys.activeCollisionCount(), 0);
+
+    // Direct deletion of a colliding entity inside GameScene triggers safe removeItemById with nullptr
+    GameScene scene;
+    int survivorExitCount = 0;
+    GameGraphicsItem *lastExitPartner = reinterpret_cast<GameGraphicsItem *>(0x1);
+    class ExitTracker : public GameGraphicsItem
+    {
+    public:
+        int *countPtr = nullptr;
+        GameGraphicsItem **partnerPtr = nullptr;
+        void onCollisionExit(GameGraphicsItem *other) override
+        {
+            if (countPtr) {
+                ++(*countPtr);
+            }
+            if (partnerPtr) {
+                *partnerPtr = other;
+            }
+        }
+    };
+    auto *survivor = new ExitTracker();
+    survivor->countPtr = &survivorExitCount;
+    survivor->partnerPtr = &lastExitPartner;
+    survivor->setCircleCollider(10.0);
+    survivor->setPos(0, 0);
+
+    auto *doomed = new GameGraphicsItem();
+    doomed->setCircleCollider(10.0);
+    doomed->setPos(5, 0);
+
+    scene.spawnItem(survivor);
+    scene.spawnItem(doomed);
+    scene.step(0.016);
+    QCOMPARE(scene.collisionSystem().activeCollisionCount(), 1);
+
+    delete doomed; // Direct delete during active collision must NOT touch doomed or crash!
+    QCOMPARE(survivorExitCount, 1);
+    QVERIFY(lastExitPartner == nullptr);
+    QCOMPARE(scene.collisionSystem().activeCollisionCount(), 0);
+
+    // Reversed X/ID order: higher-ID item placed to the LEFT of lower-ID item
+    // so sweep-and-prune order differs from canonical entityId order!
+    int rightSurvivorExits = 0;
+    GameGraphicsItem *rightLastPartner = reinterpret_cast<GameGraphicsItem *>(0x1);
+    auto *rightLowerId = new ExitTracker();
+    rightLowerId->countPtr = &rightSurvivorExits;
+    rightLowerId->partnerPtr = &rightLastPartner;
+    rightLowerId->setCircleCollider(10.0);
+    rightLowerId->setPos(200, 0);
+
+    auto *leftHigherId = new GameGraphicsItem();
+    QVERIFY(leftHigherId->entityId() > rightLowerId->entityId());
+    leftHigherId->setCircleCollider(10.0);
+    leftHigherId->setPos(195, 0);
+
+    scene.spawnItem(rightLowerId);
+    scene.spawnItem(leftHigherId);
+    scene.step(0.016);
+    QCOMPARE(scene.collisionSystem().activeCollisionCount(), 1);
+
+    delete leftHigherId;
+    QCOMPARE(rightSurvivorExits, 1);
+    QVERIFY(rightLastPartner == nullptr);
+    QCOMPARE(scene.collisionSystem().activeCollisionCount(), 0);
+
+    // Also test deleting the lower-ID partner while higher-ID partner survives on the left
+    int leftSurvivorExits = 0;
+    GameGraphicsItem *leftLastPartner = reinterpret_cast<GameGraphicsItem *>(0x1);
+    auto *lowerDoomed = new GameGraphicsItem();
+    lowerDoomed->setCircleCollider(10.0);
+    lowerDoomed->setPos(405, 0);
+
+    auto *higherSurvivorLeft = new ExitTracker();
+    QVERIFY(higherSurvivorLeft->entityId() > lowerDoomed->entityId());
+    higherSurvivorLeft->countPtr = &leftSurvivorExits;
+    higherSurvivorLeft->partnerPtr = &leftLastPartner;
+    higherSurvivorLeft->setCircleCollider(10.0);
+    higherSurvivorLeft->setPos(400, 0);
+
+    scene.spawnItem(lowerDoomed);
+    scene.spawnItem(higherSurvivorLeft);
+    scene.step(0.016);
+    QCOMPARE(scene.collisionSystem().activeCollisionCount(), 1);
+
+    delete lowerDoomed;
+    QCOMPARE(leftSurvivorExits, 1);
+    QVERIFY(leftLastPartner == nullptr);
+    QCOMPARE(scene.collisionSystem().activeCollisionCount(), 0);
+}
+
+void TestGameGraphicsItem::testGameScenePendingOrderReentrancyAndBoundingRect()
+{
+    GameScene scene;
+
+    // Verify shape() <= boundingRect() even with no QPixmap set
+    auto *trigger = new GameGraphicsItem();
+    trigger->setRectCollider(QRectF(0, 0, 40, 60));
+    QVERIFY(trigger->boundingRect().contains(trigger->shape().boundingRect()));
+    scene.spawnItem(trigger);
+
+    // Same-frame spawnItem(x) followed by destroyItem(x) must honor chronological order
+    class OrderTester : public GameGraphicsItem
+    {
+    public:
+        bool ran = false;
+        GameGraphicsItem *ephemeral = nullptr;
+        void onUpdate(double) override
+        {
+            if (ran || !gameScene()) {
+                return;
+            }
+            ran = true;
+            // Re-entrant step() call must be safely ignored
+            gameScene()->step(0.016);
+            ephemeral = new GameGraphicsItem();
+            gameScene()->spawnItem(ephemeral);
+            gameScene()->destroyItem(ephemeral, false);
+        }
+    };
+
+    auto *tester = new OrderTester();
+    scene.spawnItem(tester);
+    scene.step(0.016);
+    QVERIFY(tester->ran);
+    QVERIFY(tester->ephemeral != nullptr);
+    QVERIFY(!scene.containsEntity(tester->ephemeral));
+    delete tester->ephemeral;
+}
+
+void TestGameGraphicsItem::testObjectPoolSceneOwnershipSafety()
+{
+    // Verify ObjectPool holding QObject/GameGraphicsItem does NOT double-free if QGraphicsScene
+    // destroys the items before ObjectPool::~ObjectPool() runs!
+    ObjectPool<GameGraphicsItem> pool(
+        []() { return new GameGraphicsItem(); },
+        nullptr,
+        nullptr,
+        4);
+
+    {
+        QGraphicsScene tempScene;
+        auto *a = pool.acquire();
+        auto *b = pool.acquire();
+        tempScene.addItem(a);
+        tempScene.addItem(b);
+        pool.release(b);
+        // tempScene destructor deletes both a and b here!
+    }
+
+    QCOMPARE(pool.activeCount(), 0);
+    QCOMPARE(pool.availableCount(), 0);
+    pool.clear(); // Must safely no-op without double-free!
+
+    // Duplicate release and releasing unknown pointer must return false
+    auto *c = pool.acquire();
+    QVERIFY(pool.release(c));
+    QVERIFY(!pool.release(c));
+    GameGraphicsItem external;
+    QVERIFY(!pool.release(&external));
+    pool.releaseAll();
+
+    // If onRelease callback itself deletes a QObject, release() must NOT double-free or UAF!
+    ObjectPool<GameGraphicsItem> selfDeletePool(
+        []() { return new GameGraphicsItem(); },
+        nullptr,
+        [](GameGraphicsItem *item) { delete item; },
+        2);
+    auto *ephemeral = selfDeletePool.acquire();
+    QVERIFY(selfDeletePool.release(ephemeral));
+    QCOMPARE(selfDeletePool.totalCount(), 0);
 }
 
 QTEST_MAIN(TestGameGraphicsItem)

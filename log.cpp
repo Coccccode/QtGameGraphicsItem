@@ -1,15 +1,15 @@
 #include "log.h"
 
-bool Log::s_enabled = true;
+std::atomic<bool> Log::s_enabled{true};
 
 Log::Log() = default;
 
 void Log::setEnabled(bool enabled)
 {
-    s_enabled = enabled;
+    s_enabled.store(enabled, std::memory_order_relaxed);
 }
 
 bool Log::isEnabled()
 {
-    return s_enabled;
+    return s_enabled.load(std::memory_order_relaxed);
 }
