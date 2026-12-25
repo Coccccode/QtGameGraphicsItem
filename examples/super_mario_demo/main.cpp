@@ -73,36 +73,42 @@ void loadWorld11Assets()
         rm.slicePixmap(sheet, baseName + QStringLiteral("_l"), rect, kScale, true);
     };
 
-    // Small Mario (y = 32, height = 16)
-    sliceBothDirs(marioSheet, QStringLiteral("mario_small_idle"),  QRect(178, 32, 12, 16));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_small_walk1"), QRect(80,  32, 15, 16));
+    // Small Mario (consistent 16x16 grid cells at y = 32 to avoid horizontal jitter)
+    sliceBothDirs(marioSheet, QStringLiteral("mario_small_idle"),  QRect(176, 32, 16, 16));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_small_walk1"), QRect(80,  32, 16, 16));
     sliceBothDirs(marioSheet, QStringLiteral("mario_small_walk2"), QRect(96,  32, 16, 16));
     sliceBothDirs(marioSheet, QStringLiteral("mario_small_walk3"), QRect(112, 32, 16, 16));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_small_skid"),  QRect(128, 32, 16, 16));
     sliceBothDirs(marioSheet, QStringLiteral("mario_small_jump"),  QRect(144, 32, 16, 16));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_small_skid"),  QRect(130, 32, 14, 16));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_small_flag1"), QRect(194, 32, 12, 16));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_small_flag2"), QRect(210, 33, 12, 16));
-    rm.slicePixmap(marioSheet, QStringLiteral("mario_small_dead"), QRect(160, 32, 15, 16), kScale, false);
+    sliceBothDirs(marioSheet, QStringLiteral("mario_small_flag1"), QRect(192, 32, 16, 16));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_small_flag2"), QRect(208, 32, 16, 16));
+    rm.slicePixmap(marioSheet, QStringLiteral("mario_small_dead"), QRect(160, 32, 16, 16), kScale, false);
 
-    // Super Mario (y = 0, height = 32)
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_idle"),  QRect(176, 0, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_walk1"), QRect(81,  0, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_walk2"), QRect(97,  0, 15, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_walk3"), QRect(113, 0, 15, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_jump"),  QRect(144, 0, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_skid"),  QRect(128, 0, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_flag1"), QRect(193, 2, 16, 30));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_big_flag2"), QRect(209, 2, 16, 29));
+    // Mid-size transition Mario for classic NES grow/shrink animation (16x24 at x=320)
+    sliceBothDirs(marioSheet, QStringLiteral("mario_mid"),      QRect(320, 8,  16, 24));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_mid"), QRect(320, 56, 16, 24));
 
-    // Fire Mario (y = 48, height = 32)
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_idle"),  QRect(176, 48, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_walk1"), QRect(81,  48, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_walk2"), QRect(97,  48, 15, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_walk3"), QRect(113, 48, 15, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_jump"),  QRect(144, 48, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_skid"),  QRect(128, 48, 16, 32));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_flag1"), QRect(193, 50, 16, 29));
-    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_flag2"), QRect(209, 50, 16, 29));
+    // Super Mario (consistent 16x32 grid cells at y = 0)
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_idle"),   QRect(176, 0,  16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_walk1"),  QRect(80,  0,  16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_walk2"),  QRect(96,  0,  16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_walk3"),  QRect(112, 0,  16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_skid"),   QRect(128, 0,  16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_jump"),   QRect(144, 0,  16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_crouch"), QRect(160, 10, 16, 22));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_flag1"),  QRect(192, 0,  16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_big_flag2"),  QRect(208, 0,  16, 32));
+
+    // Fire Mario (consistent 16x32 grid cells at y = 48)
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_idle"),   QRect(176, 48, 16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_walk1"),  QRect(80,  48, 16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_walk2"),  QRect(96,  48, 16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_walk3"),  QRect(112, 48, 16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_skid"),   QRect(128, 48, 16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_jump"),   QRect(144, 48, 16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_crouch"), QRect(160, 58, 16, 22));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_flag1"),  QRect(192, 48, 16, 32));
+    sliceBothDirs(marioSheet, QStringLiteral("mario_fire_flag2"),  QRect(208, 48, 16, 32));
 
     // Enemies: Goomba & Koopa Troopa
     rm.slicePixmap(enemySheet, QStringLiteral("goomba_1"),      QRect(0,  4, 16, 16), kScale, false);
@@ -845,7 +851,7 @@ class MarioPlayer : public GameGraphicsItem
 {
 public:
     enum class PowerState { Small, Super, Fire };
-    enum class ActionState { Normal, FlagSlide, WalkToCastle, Dead };
+    enum class ActionState { Normal, Growing, PoweringFire, Shrinking, FlagSlide, WalkToCastle, Dead };
 
     explicit MarioPlayer(const QPointF &spawnBottomLeft)
         : m_spawnBottomLeft(spawnBottomLeft)
@@ -865,17 +871,27 @@ public:
         m_vy = 0.0;
         m_onGround = false;
         m_facingRight = true;
+        m_crouching = false;
         m_coyoteTimer = 0.0;
         m_fireCooldown = 0.0;
         m_hurtInvincible = 0.0;
         m_starTimer = 0.0;
+        m_transitionTimer = 0.0;
+        m_currentSpriteKey.clear();
         setOpacity(1.0);
-        applySpriteAndCollider(QStringLiteral("mario_small_idle_r"), true);
+        applySprite(QStringLiteral("mario_small_idle_r"), false);
         setPos(m_spawnBottomLeft.x(), m_spawnBottomLeft.y() - pixmap().height());
+        updateColliderForCurrentPose();
     }
 
     PowerState powerState() const { return m_power; }
     ActionState actionState() const { return m_action; }
+    bool isTransitioning() const
+    {
+        return m_action == ActionState::Growing
+            || m_action == ActionState::PoweringFire
+            || m_action == ActionState::Shrinking;
+    }
     bool isBigOrFire() const { return m_power != PowerState::Small; }
     bool hasFirePower() const { return m_power == PowerState::Fire; }
     bool isStarInvincible() const { return m_starTimer > 0.0; }
@@ -896,14 +912,22 @@ public:
     {
         if (m_power == PowerState::Small) {
             m_power = PowerState::Super;
-            applySpriteAndCollider(prefix() + QStringLiteral("_idle_") + dirSuffix(), true);
+            m_action = ActionState::Growing;
+            m_transitionTimer = 0.64;
+            m_transitionFootY = y() + pixmap().height();
+            m_vx = 0.0;
+            m_vy = 0.0;
         }
     }
 
     void upgradeToFire()
     {
         m_power = PowerState::Fire;
-        applySpriteAndCollider(prefix() + QStringLiteral("_idle_") + dirSuffix(), true);
+        m_action = ActionState::PoweringFire;
+        m_transitionTimer = 0.54;
+        m_transitionFootY = y() + pixmap().height();
+        m_vx = 0.0;
+        m_vy = 0.0;
     }
 
     void activateStar(double seconds = 10.0)
@@ -911,13 +935,17 @@ public:
         m_starTimer = seconds;
     }
 
-    // Returns true if Mario died (was Small), false if shrunk from Big/Fire -> Small
+    // Returns true if Mario died (was Small), false if shrinking from Big/Fire -> Small
     bool takeDamage()
     {
         if (isBigOrFire()) {
             m_power = PowerState::Small;
-            m_hurtInvincible = 2.0;
-            applySpriteAndCollider(QStringLiteral("mario_small_idle_") + dirSuffix(), true);
+            m_action = ActionState::Shrinking;
+            m_transitionTimer = 0.64;
+            m_transitionFootY = y() + pixmap().height();
+            m_hurtInvincible = 2.2;
+            m_vx = 0.0;
+            m_vy = 0.0;
             return false;
         }
         startDeath();
@@ -930,7 +958,7 @@ public:
         m_vx = 0.0;
         m_vy = -680.0;
         collider()->setEnabled(false);
-        setSharedPixmap(ResourceManager::instance().pixmap(QStringLiteral("mario_small_dead")));
+        applySprite(QStringLiteral("mario_small_dead"), false);
     }
 
     void startFlagSlide(qreal poleX)
@@ -939,8 +967,9 @@ public:
         m_vx = 0.0;
         m_vy = 240.0;
         m_facingRight = true;
-        setX(poleX - pixmap().width() + 14.0);
-        applySpriteAndCollider(prefix() + QStringLiteral("_flag1_r"), false);
+        m_crouching = false;
+        setX(poleX - pixmap().width() + 18.0);
+        applySprite(prefix() + QStringLiteral("_flag1_r"), true);
     }
 
     void startWalkToCastle()
@@ -957,14 +986,62 @@ public:
         if (m_fireCooldown > 0.0) {
             m_fireCooldown -= dt;
         }
+        if (m_starTimer > 0.0) {
+            m_starTimer -= dt;
+        }
+
+        // Classic NES bottom-anchored grow / fire / shrink transition animations!
+        if (m_action == ActionState::Growing) {
+            m_transitionTimer -= dt;
+            static const char *kGrowSeq[] = {
+                "mario_small_idle_", "mario_mid_", "mario_small_idle_",
+                "mario_mid_", "mario_big_idle_", "mario_mid_", "mario_big_idle_"
+            };
+            const int idx = MathCustom::clamp(static_cast<int>((0.64 - m_transitionTimer) / 0.09), 0, 6);
+            applySpriteAnchoredToFoot(QLatin1String(kGrowSeq[idx]) + dirSuffix(), m_transitionFootY);
+            if (m_transitionTimer <= 0.0) {
+                m_action = ActionState::Normal;
+                applySpriteAnchoredToFoot(QStringLiteral("mario_big_idle_") + dirSuffix(), m_transitionFootY);
+                updateColliderForCurrentPose();
+            }
+            return;
+        }
+
+        if (m_action == ActionState::PoweringFire) {
+            m_transitionTimer -= dt;
+            const bool fireFrame = (static_cast<int>(m_transitionTimer * 18.0) % 2) == 0;
+            const QString key = (fireFrame ? QStringLiteral("mario_fire_idle_") : QStringLiteral("mario_big_idle_")) + dirSuffix();
+            applySpriteAnchoredToFoot(key, m_transitionFootY);
+            if (m_transitionTimer <= 0.0) {
+                m_action = ActionState::Normal;
+                applySpriteAnchoredToFoot(QStringLiteral("mario_fire_idle_") + dirSuffix(), m_transitionFootY);
+                updateColliderForCurrentPose();
+            }
+            return;
+        }
+
+        if (m_action == ActionState::Shrinking) {
+            m_transitionTimer -= dt;
+            static const char *kShrinkSeq[] = {
+                "mario_big_idle_", "mario_mid_", "mario_small_idle_",
+                "mario_mid_", "mario_small_idle_", "mario_mid_", "mario_small_idle_"
+            };
+            const int idx = MathCustom::clamp(static_cast<int>((0.64 - m_transitionTimer) / 0.09), 0, 6);
+            applySpriteAnchoredToFoot(QLatin1String(kShrinkSeq[idx]) + dirSuffix(), m_transitionFootY);
+            setOpacity((idx % 2 == 0) ? 0.55 : 1.0);
+            if (m_transitionTimer <= 0.0) {
+                m_action = ActionState::Normal;
+                applySpriteAnchoredToFoot(QStringLiteral("mario_small_idle_") + dirSuffix(), m_transitionFootY);
+                updateColliderForCurrentPose();
+            }
+            return;
+        }
+
         if (m_hurtInvincible > 0.0) {
             m_hurtInvincible -= dt;
             setOpacity(static_cast<int>(m_hurtInvincible * 18.0) % 2 == 0 ? 0.35 : 1.0);
         } else {
             setOpacity(1.0);
-        }
-        if (m_starTimer > 0.0) {
-            m_starTimer -= dt;
         }
 
         if (m_action == ActionState::Dead) {
@@ -975,35 +1052,45 @@ public:
         if (m_action == ActionState::FlagSlide) {
             m_animAcc += dt;
             const int f = (static_cast<int>(m_animAcc * 8.0) % 2) + 1;
-            applySpriteAndCollider(prefix() + QStringLiteral("_flag%1_r").arg(f), false);
+            applySprite(prefix() + QStringLiteral("_flag%1_r").arg(f), false);
             return;
         }
         if (m_action == ActionState::WalkToCastle) {
             m_animAcc += dt;
             const int f = (static_cast<int>(m_animAcc * 10.0) % 3) + 1;
-            applySpriteAndCollider(prefix() + QStringLiteral("_walk%1_r").arg(f), false);
+            applySprite(prefix() + QStringLiteral("_walk%1_r").arg(f), true);
             return;
         }
 
         const bool left  = view && (view->isKeyPressed(Qt::Key_A) || view->isKeyPressed(Qt::Key_Left));
         const bool right = view && (view->isKeyPressed(Qt::Key_D) || view->isKeyPressed(Qt::Key_Right));
+        const bool down  = view && (view->isKeyPressed(Qt::Key_S) || view->isKeyPressed(Qt::Key_Down));
         const bool sprint = view && (view->isKeyPressed(Qt::Key_Shift) || view->isKeyPressed(Qt::Key_J) || view->isKeyPressed(Qt::Key_F));
         const bool jump  = view && (view->isKeyPressed(Qt::Key_W)
                                     || view->isKeyPressed(Qt::Key_Up)
                                     || view->isKeyPressed(Qt::Key_Space));
+
+        const bool wantCrouch = down && m_onGround && isBigOrFire();
+        if (wantCrouch != m_crouching) {
+            const qreal footY = y() + pixmap().height();
+            m_crouching = wantCrouch;
+            updateNormalSprite(0.0, false);
+            setY(footY - pixmap().height());
+            updateColliderForCurrentPose();
+        }
 
         const qreal maxSpeed = sprint ? 420.0 : 300.0;
         const qreal accel = m_onGround ? 1850.0 : 1250.0;
         const qreal friction = m_onGround ? 2100.0 : 350.0;
 
         bool skidding = false;
-        if (left && !right) {
+        if (!m_crouching && left && !right) {
             if (m_vx > 60.0 && m_onGround) {
                 skidding = true;
             }
             m_vx = std::max(-maxSpeed, m_vx - accel * dt);
             m_facingRight = false;
-        } else if (right && !left) {
+        } else if (!m_crouching && right && !left) {
             if (m_vx < -60.0 && m_onGround) {
                 skidding = true;
             }
@@ -1045,7 +1132,6 @@ private:
     QString prefix() const
     {
         if (m_starTimer > 0.0) {
-            // Flash between Fire/Big/Small palettes during Star Power!
             const bool flashFire = (static_cast<int>(m_starTimer * 16.0) % 2) == 0;
             if (m_power == PowerState::Small) {
                 return QStringLiteral("mario_small");
@@ -1062,53 +1148,85 @@ private:
 
     QString dirSuffix() const { return m_facingRight ? QStringLiteral("r") : QStringLiteral("l"); }
 
-    void applySpriteAndCollider(const QString &key, bool preserveBottom)
+    void applySprite(const QString &key, bool preserveBottom)
     {
+        if (key == m_currentSpriteKey) {
+            return;
+        }
         auto pix = ResourceManager::instance().pixmap(key);
         if (!pix || pix->isNull()) {
             return;
         }
         const qreal oldBottom = y() + pixmap().height();
+        m_currentSpriteKey = key;
         setSharedPixmap(pix);
         if (preserveBottom && oldBottom > 0.0) {
             setY(oldBottom - pix->height());
         }
-        const qreal w = pix->width();
-        const qreal h = pix->height();
-        setRectCollider(QRectF(6.0, 4.0, std::max<qreal>(20.0, w - 12.0), std::max<qreal>(24.0, h - 4.0)));
+    }
+
+    void applySpriteAnchoredToFoot(const QString &key, qreal footY)
+    {
+        if (key != m_currentSpriteKey) {
+            auto pix = ResourceManager::instance().pixmap(key);
+            if (!pix || pix->isNull()) {
+                return;
+            }
+            m_currentSpriteKey = key;
+            setSharedPixmap(pix);
+        }
+        setY(footY - pixmap().height());
+    }
+
+    void updateColliderForCurrentPose()
+    {
+        // Fixed horizontal width (32px centered inside 48px sprite) so walking NEVER jitters!
+        if (!isBigOrFire()) {
+            setRectCollider(QRectF(8.0, 6.0, 32.0, 42.0));
+        } else if (m_crouching) {
+            setRectCollider(QRectF(8.0, 6.0, 32.0, 60.0));
+        } else {
+            setRectCollider(QRectF(8.0, 8.0, 32.0, 88.0));
+        }
     }
 
     void updateNormalSprite(double dt, bool skidding)
     {
         const QString p = prefix();
         const QString d = dirSuffix();
-        if (!m_onGround) {
-            applySpriteAndCollider(p + QStringLiteral("_jump_") + d, false);
+        if (m_crouching && isBigOrFire()) {
+            applySprite(p + QStringLiteral("_crouch_") + d, true);
+        } else if (!m_onGround) {
+            applySprite(p + QStringLiteral("_jump_") + d, true);
         } else if (skidding) {
-            applySpriteAndCollider(p + QStringLiteral("_skid_") + d, false);
+            applySprite(p + QStringLiteral("_skid_") + d, true);
         } else if (std::abs(m_vx) > 15.0) {
             m_animAcc += dt * (std::abs(m_vx) / 220.0);
             const int f = (static_cast<int>(m_animAcc * 10.0) % 3) + 1;
-            applySpriteAndCollider(p + QStringLiteral("_walk%1_%2").arg(f).arg(d), false);
+            applySprite(p + QStringLiteral("_walk%1_%2").arg(f).arg(d), true);
         } else {
             m_animAcc = 0.0;
-            applySpriteAndCollider(p + QStringLiteral("_idle_") + d, false);
+            applySprite(p + QStringLiteral("_idle_") + d, true);
         }
     }
 
     QPointF m_spawnBottomLeft;
     PowerState m_power = PowerState::Small;
     ActionState m_action = ActionState::Normal;
+    QString m_currentSpriteKey;
     qreal m_vx = 0.0;
     qreal m_vy = 0.0;
     bool m_onGround = false;
     bool m_facingRight = true;
+    bool m_crouching = false;
     bool m_jumpHeld = false;
     double m_coyoteTimer = 0.0;
     double m_animAcc = 0.0;
     double m_fireCooldown = 0.0;
     double m_hurtInvincible = 0.0;
     double m_starTimer = 0.0;
+    double m_transitionTimer = 0.0;
+    qreal m_transitionFootY = 0.0;
 };
 
 // ============================================================================
@@ -1141,12 +1259,7 @@ public:
         setDynamicSceneOptimization(true); // NoIndex for fast moving entities
         setMaxDeltaTime(0.033);
 
-        // Place full authentic World 1-1 background map once at z = -100
-        auto *bgItem = new QGraphicsPixmapItem(*ResourceManager::instance().pixmap(QStringLiteral("world_1_1_bg")));
-        bgItem->setPos(0, 0);
-        bgItem->setZValue(-100);
-        bgItem->setCacheMode(QGraphicsItem::NoCache);
-        addItem(bgItem);
+        m_worldBg = ResourceManager::instance().pixmap(QStringLiteral("world_1_1_bg"));
 
         connect(m_levelTimer, &TimeTool::timeEnd, this, [this]() {
             if (!m_courseClear && !m_gameOver && m_player && m_player->actionState() == MarioPlayer::ActionState::Normal) {
@@ -1228,6 +1341,11 @@ protected:
             return;
         }
 
+        // Freeze world while Mario plays classic grow / fire / shrink transition!
+        if (m_player->isTransitioning()) {
+            return;
+        }
+
         // Handle death sequence
         if (m_player->actionState() == MarioPlayer::ActionState::Dead) {
             m_deathDelay -= dt;
@@ -1295,14 +1413,15 @@ protected:
             return;
         }
 
-        // Classic one-way/forward-biased smooth scrolling camera
+        // Flicker-free integer camera: setSceneRect avoids QGraphicsView::centerOn() scrollbar blitting!
         if (m_view) {
             const qreal desiredCamX = MathCustom::clamp(
-                m_player->x() - kViewWidth * 0.40,
+                std::floor(m_player->x() - kViewWidth * 0.40),
                 0.0,
                 static_cast<qreal>(kWorldWidth - kViewWidth));
             if (desiredCamX > m_cameraX) {
                 m_cameraX = desiredCamX;
+                m_view->setSceneRect(m_cameraX, 0.0, kViewWidth, kViewHeight);
             }
             // Prevent Mario from walking off the left edge of the camera
             if (m_player->x() < m_cameraX) {
@@ -1311,7 +1430,17 @@ protected:
                     m_player->setVx(0.0);
                 }
             }
-            m_view->centerOn(m_cameraX + kViewWidth * 0.5, kViewHeight * 0.5);
+        }
+    }
+
+    void drawBackground(QPainter *painter, const QRectF &rect) override
+    {
+        painter->fillRect(rect, QColor(107, 140, 255));
+        if (m_worldBg && !m_worldBg->isNull()) {
+            const QRect aligned = rect.toAlignedRect().intersected(m_worldBg->rect());
+            if (!aligned.isEmpty()) {
+                painter->drawPixmap(aligned, *m_worldBg, aligned);
+            }
         }
     }
 
@@ -1408,7 +1537,7 @@ private:
         m_fireballPool.clear();
         buildWorld11();
         if (m_view) {
-            m_view->centerOn(kViewWidth * 0.5, kViewHeight * 0.5);
+            m_view->setSceneRect(0.0, 0.0, kViewWidth, kViewHeight);
         }
     }
 
@@ -1854,6 +1983,7 @@ private:
     TimeTool *m_levelTimer = nullptr;
     MarioPlayer *m_player = nullptr;
     GameGraphicsItem *m_goalFlag = nullptr;
+    SharedPixmap m_worldBg;
 
     QVector<QPointer<WorldBlock>> m_solids;
     QVector<QPointer<EnemyItem>> m_enemies;
@@ -1885,10 +2015,12 @@ int main(int argc, char *argv[])
     view.setFixedSize(kViewWidth, kViewHeight);
     view.applyPerformancePreset(GameView::PerformancePreset::DynamicAction);
     view.setRenderHint(QPainter::SmoothPixmapTransform, false); // Razor-sharp NES pixel art!
+    view.setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    view.viewport()->setAttribute(Qt::WA_OpaquePaintEvent, true); // DrawBackground always paints full viewport; avoids erase-flash!
 
     World11Scene scene(&view);
     view.setScene(&scene);
-    view.centerOn(kViewWidth * 0.5, kViewHeight * 0.5);
+    view.setSceneRect(0.0, 0.0, kViewWidth, kViewHeight);
 
     // Optional --screenshot <path> mode for automated visual verification
     const QStringList args = app.arguments();

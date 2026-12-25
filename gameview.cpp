@@ -36,9 +36,9 @@ void GameView::applyPerformancePreset(PerformancePreset preset)
     switch (preset) {
     case PerformancePreset::DynamicAction:
         setViewportUpdateMode(QGraphicsView::FullViewportUpdate);
-        setCacheMode(QGraphicsView::CacheBackground);
+        // Disable background caching for scrolling worlds so camera moves never fight stale cache tiles.
+        setCacheMode(QGraphicsView::CacheNone);
         setOptimizationFlag(QGraphicsView::DontAdjustForAntialiasing, true);
-        setOptimizationFlag(QGraphicsView::DontSavePainterState, true);
         setRenderHints(QPainter::SmoothPixmapTransform);
         break;
     case PerformancePreset::Balanced:
