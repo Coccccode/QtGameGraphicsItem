@@ -659,6 +659,16 @@ void TestGameGraphicsItem::testColliderRotatedOBBAndPolygon()
     b.setPos(30, 0);
     QVERIFY(!a.collider()->intersects(*b.collider()));
 
+    // Circle vs 45-degree rotated OBB (corner distance ~14.14, flat edge distance 10.0)
+    b.setRotation(0.0);
+    b.setCircleCollider(5.0);
+    b.setPos(18, 0); // 18 - 14.14 = 3.86 <= 5 -> intersects rotated corner
+    QVERIFY(a.collider()->intersects(*b.collider()));
+    b.setPos(20, 0); // 20 - 14.14 = 5.86 > 5 -> does not intersect
+    QVERIFY(!a.collider()->intersects(*b.collider()));
+    b.setPos(0, 0);  // center strictly inside rotated OBB
+    QVERIFY(a.collider()->intersects(*b.collider()));
+
     // Convex triangle vs Circle
     QPolygonF tri;
     tri << QPointF(0, -10) << QPointF(10, 10) << QPointF(-10, 10);

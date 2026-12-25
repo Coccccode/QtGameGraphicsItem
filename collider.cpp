@@ -391,6 +391,134 @@ qreal Collider::pointToSegmentSquaredDist(const QPointF &p, const QPointF &a, co
     return dx * dx + dy * dy;
 }
 
+void Collider::extractWorldRectCorners(const Collider &rectCollider, std::array<QPointF, 4> &corners)
+{
+    const QRectF &r = rectCollider.m_rect;
+    if (rectCollider.m_owner) {
+        const QTransform t = rectCollider.m_owner->sceneTransform();
+        corners[0] = t.map(QPointF(r.left(), r.top()));
+        corners[1] = t.map(QPointF(r.right(), r.top()));
+        corners[2] = t.map(QPointF(r.right(), r.bottom()));
+        corners[3] = t.map(QPointF(r.left(), r.bottom()));
+    } else {
+        corners[0] = QPointF(r.left(), r.top());
+        corners[1] = QPointF(r.right(), r.top());
+        corners[2] = QPointF(r.right(), r.bottom());
+        corners[3] = QPointF(r.left(), r.bottom());
+    }
+}
+
+bool Collider::obbVsObb(const Collider &a, const Collider &b)
+{
+    if (a.m_rect.isNull() || b.m_rect.isNull()) {
+        return false;
+    }
+
+    std::array<QPointF, 4> ca;
+    std::array<QPointF, 4> cb;
+    extractWorldRectCorners(a, ca);
+    extractWorldRectCorners(b, cb);
+
+    // Fast stack-only AABB broad-phase check from the 4 transformed corners
+    const qreal aMinX = std::min({ca[0].x(), ca[1].x(), ca[2].x(), ca[3].x()});
+    const qreal aMaxX = std::max({ca[0].x(), ca[1].x(), ca[2].x(), ca[3].x()});
+    const qreal bMinX = std::min({cb[0].x(), cb[1].x(), cb[2].x(), cb[3].x()});
+    const qreal bMaxX = std::max({cb[0].x(), cb[1].x(), cb[2].x(), cb[3].x()});
+    if (aMaxX < bMinX || bMaxX < aMinX) {
+        return false;
+    }
+
+    const qreal aMinY = std::min({ca[0].y(), ca[1].y(), ca[2].y(), ca[3].y()});
+    const qreal aMaxY = std::max({ca[0].y(), ca[1].y(), ca[2].y(), ca[3].y()});
+    const qreal bMinY = std::min({cb[0].y(), cb[1].y(), cb[2].y(), cb[3].y()});
+    const qreal bMaxY = std::max({cb[0].y(), cb[1].y(), cb[2].y(), cb[3].y()});
+    if (aMaxY < bMinY || bMaxY < aMinY) {
+        return false;
+    }
+
+    // Parallelograms / OBBs have only 2 unique edge normals each (4 separating axes total)
+    auto separatedOnAxis = [&](qreal axisX, qreal axisY) -> bool {
+        if (qFuzzyIsNull(axisX) && qFuzzyIsNull(axisY)) {
+            return false;
+        }
+        const qreal pa0 = ca[0].x() * axisX + ca[0].y() * axisY;
+        const qreal pa1 = ca[1].x() * axisX + ca[1].y() * axisY;
+        const qreal pa2 = ca[2].x() * axisX + ca[2].y() * axisY;
+        const qreal pa3 = ca[3].x() * axisX + ca[3].y() * axisY;
+        const qreal minA = std::min({pa0, pa1, pa2, pa3});
+        const qreal maxA = std::max({pa0, pa1, pa2, pa3});
+
+        const qreal pb0 = cb[0].x() * axisX + cb[0].y() * axisY;
+        const qreal pb1 = cb[1].x() * axisX + cb[1].y() * axisY;
+        const qreal pb2 = cb[2].x() * axisX + cb[2].y() * axisY;
+        const qreal pb3 = cb[3].x() * axisX + cb[3].y() * axisY;
+        const qreal minB = std::min({pb0, pb1, pb2, pb3});
+        const qreal maxB = std::max({pb0, pb1, pb2, pb3});
+
+        return (maxA < minB) || (maxB < minA);
+    };
+
+    if (separatedOnAxis(-(ca[1].y() - ca[0].y()), ca[1].x() - ca[0].x())) return false;
+    if (separatedOnAxis(-(ca[2].y() - ca[1].y()), ca[2].x() - ca[1].x())) return false;
+    if (separatedOnAxis(-(cb[1].y() - cb[0].y()), cb[1].x() - cb[0].x())) return false;
+    if (separatedOnAxis(-(cb[2].y() - cb[1].y()), cb[2].x() - cb[1].x())) return false;
+
+    return true;
+}
+
+bool Collider::circleVsObb(const Collider &circle, const Collider &rect)
+{
+    if (rect.m_rect.isNull()) {
+        return false;
+    }
+
+    std::array<QPointF, 4> c;
+    extractWorldRectCorners(rect, c);
+
+    const QPointF center = circle.worldCenter();
+    const qreal r = circle.worldRadius();
+
+    // Quick AABB rejection around the 4 transformed corners
+    const qreal minX = std::min({c[0].x(), c[1].x(), c[2].x(), c[3].x()});
+    const qreal maxX = std::max({c[0].x(), c[1].x(), c[2].x(), c[3].x()});
+    if (center.x() + r < minX || center.x() - r > maxX) {
+        return false;
+    }
+    const qreal minY = std::min({c[0].y(), c[1].y(), c[2].y(), c[3].y()});
+    const qreal maxY = std::max({c[0].y(), c[1].y(), c[2].y(), c[3].y()});
+    if (center.y() + r < minY || center.y() - r > maxY) {
+        return false;
+    }
+
+    // Point-in-convex-quad test (consistent winding signs across all 4 edges)
+    bool hasPos = false;
+    bool hasNeg = false;
+    for (int i = 0; i < 4; ++i) {
+        const QPointF &p1 = c[i];
+        const QPointF &p2 = c[(i + 1) & 3];
+        const qreal cross = (p2.x() - p1.x()) * (center.y() - p1.y())
+                          - (p2.y() - p1.y()) * (center.x() - p1.x());
+        if (cross > 0.0) {
+            hasPos = true;
+        } else if (cross < 0.0) {
+            hasNeg = true;
+        }
+    }
+    // Point strictly inside a non-degenerate convex quad (all non-zero cross products share one sign)
+    if (hasPos != hasNeg) {
+        return true;
+    }
+
+    // Edge distance check against circle radius
+    const qreal rSq = r * r;
+    for (int i = 0; i < 4; ++i) {
+        if (pointToSegmentSquaredDist(center, c[i], c[(i + 1) & 3]) <= rSq) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Collider::circleVsPolygon(const Collider &circle, const QPolygonF &poly)
 {
     if (poly.isEmpty()) {
@@ -435,24 +563,26 @@ bool Collider::intersects(const Collider &other) const
         return circleVsCircle(*this, other);
     }
 
-    // Fast path 2: Axis-aligned Rect vs Rect (pure AABB overlap, inclusive boundary <=)
-    if (m_type == ShapeType::Rect && other.m_type == ShapeType::Rect
-        && isAxisAligned() && other.isAxisAligned()) {
-        return aabbIntersectsInclusive(worldBounds(), other.worldBounds());
+    // Fast path 2: Rect vs Rect (pure AABB when axis-aligned, zero-alloc stack OBB SAT when rotated)
+    if (m_type == ShapeType::Rect && other.m_type == ShapeType::Rect) {
+        if (isAxisAligned() && other.isAxisAligned()) {
+            return aabbIntersectsInclusive(worldBounds(), other.worldBounds());
+        }
+        return obbVsObb(*this, other);
     }
 
-    // Fast path 3: Circle vs Rect (AABB fast path when axis-aligned, polygon edge dist when rotated)
+    // Fast path 3: Circle vs Rect (AABB when axis-aligned, zero-alloc stack OBB when rotated)
     if (m_type == ShapeType::Circle && other.m_type == ShapeType::Rect) {
         if (other.isAxisAligned()) {
             return circleVsAabb(*this, other.worldBounds());
         }
-        return circleVsPolygon(*this, other.worldPolygon());
+        return circleVsObb(*this, other);
     }
     if (m_type == ShapeType::Rect && other.m_type == ShapeType::Circle) {
         if (isAxisAligned()) {
             return circleVsAabb(other, worldBounds());
         }
-        return circleVsPolygon(other, worldPolygon());
+        return circleVsObb(other, *this);
     }
 
     // Fast path 4: Circle vs Polygon

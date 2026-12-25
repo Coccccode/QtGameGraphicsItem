@@ -14,6 +14,7 @@
 #include <QSet>
 #include <QVector>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 
@@ -85,7 +86,10 @@ public:
 private:
     static bool circleVsCircle(const Collider &a, const Collider &b);
     static bool circleVsAabb(const Collider &circle, const QRectF &box);
+    static bool circleVsObb(const Collider &circle, const Collider &rect);
     static bool circleVsPolygon(const Collider &circle, const QPolygonF &poly);
+    static bool obbVsObb(const Collider &a, const Collider &b);
+    static void extractWorldRectCorners(const Collider &rectCollider, std::array<QPointF, 4> &corners);
     static bool aabbIntersectsInclusive(const QRectF &a, const QRectF &b);
     static bool isConvexPolygon(const QPolygonF &poly);
     static bool convexPolygonsIntersectSAT(const QPolygonF &a, const QPolygonF &b);
