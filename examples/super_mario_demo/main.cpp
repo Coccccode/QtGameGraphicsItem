@@ -12,6 +12,7 @@
 #include <QFont>
 #include <QGraphicsPixmapItem>
 #include <QImage>
+#include <QKeyEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QStringList>
@@ -1111,16 +1112,17 @@ public:
         }
 
         if (jump && !m_jumpHeld && m_coyoteTimer > 0.0) {
-            const qreal speedBoost = std::min<qreal>(std::abs(m_vx) * 0.22, 85.0);
-            m_vy = -(760.0 + speedBoost);
+            // Authentic NES jump height: ~4.4 tiles standing (clears 4-tile pipes), ~5.3 tiles sprinting
+            const qreal speedBoost = std::min<qreal>(std::abs(m_vx) * 0.24, 100.0);
+            m_vy = -(940.0 + speedBoost);
             m_onGround = false;
             m_coyoteTimer = 0.0;
         }
         m_jumpHeld = jump;
 
         // Variable jump height (release jump early for classic Mario short hop)
-        if (!jump && m_vy < -300.0) {
-            m_vy += kGravity * 0.95 * dt;
+        if (!jump && m_vy < -340.0) {
+            m_vy += kGravity * 1.15 * dt;
         }
 
         m_vy = std::min<qreal>(m_vy + kGravity * dt, 980.0);
@@ -1275,6 +1277,27 @@ public:
         buildWorld11();
     }
 
+    bool isCourseClear() const { return m_courseClear; }
+    bool isGameOver() const { return m_gameOver; }
+    int score() const { return m_score; }
+    int coins() const { return m_coins; }
+    int lives() const { return m_lives; }
+    MarioPlayer *player() const { return m_player; }
+    const QVector<QPointer<WorldBlock>> &solids() const { return m_solids; }
+    const QVector<QPointer<EnemyItem>> &enemies() const { return m_enemies; }
+
+    void panCameraTowards(qreal targetX, qreal maxDelta)
+    {
+        if (!m_view) {
+            return;
+        }
+        const qreal clamped = MathCustom::clamp(targetX, 0.0, static_cast<qreal>(kWorldWidth - kViewWidth));
+        if (clamped > m_cameraX) {
+            m_cameraX = std::floor(std::min(clamped, m_cameraX + maxDelta));
+            m_view->setSceneRect(m_cameraX, 0.0, kViewWidth, kViewHeight);
+        }
+    }
+
     void restartGame()
     {
         m_score = 0;
@@ -1357,6 +1380,7 @@ protected:
 
         // Handle flagpole slide & castle walk finale
         if (m_player->actionState() == MarioPlayer::ActionState::FlagSlide) {
+            panCameraTowards(kWorldWidth - kViewWidth, 240.0 * dt);
             const qreal targetY = tileY(1) - m_player->pixmap().height();
             m_player->setY(std::min(targetY, m_player->y() + 260.0 * dt));
             if (m_goalFlag) {
@@ -1372,6 +1396,11 @@ protected:
         }
 
         if (m_player->actionState() == MarioPlayer::ActionState::WalkToCastle) {
+            panCameraTowards(kWorldWidth - kViewWidth, 240.0 * dt);
+            if (m_goalFlag) {
+                const qreal flagBottom = tileY(1) - kTile;
+                m_goalFlag->setY(std::min(flagBottom, m_goalFlag->y() + 260.0 * dt));
+            }
             const qreal castleDoorX = tileX(204) + 8.0;
             m_player->moveBy(145.0 * dt, 0.0);
             if (m_player->x() >= castleDoorX) {
@@ -1928,7 +1957,8 @@ private:
 
             const QRectF pRect = m_player->collider()->worldBounds();
             const QRectF eRect = enemy->collider()->worldBounds();
-            const bool stomping = m_player->vy() > 0.0 && (pRect.bottom() - eRect.top() < 26.0);
+            const bool stomping = m_player->vy() > 0.0
+                && (pRect.bottom() - eRect.top() <= 36.0 || pRect.center().y() < eRect.center().y());
             if (stomping) {
                 enemy->stompFromAbove(pRect.center().x());
                 m_player->setVy(-460.0);
@@ -2022,8 +2052,232 @@ int main(int argc, char *argv[])
     view.setScene(&scene);
     view.setSceneRect(0.0, 0.0, kViewWidth, kViewHeight);
 
-    // Optional --screenshot <path> mode for automated visual verification
     const QStringList args = app.arguments();
+
+    // Optional --autoplay-verify [screenshot_dir] mode: plays World 1-1 using ONLY real QKeyEvents
+    // to verify the level is 100% beatable from tile 2.5 to World 1-1 Clear!
+    const int autoIdx = args.indexOf(QStringLiteral("--autoplay-verify"));
+    if (autoIdx >= 0) {
+        const QString shotDir = (autoIdx + 1 < args.size() && !args.at(autoIdx + 1).startsWith(QLatin1Char('-')))
+            ? args.at(autoIdx + 1)
+            : QString();
+        view.show();
+
+        auto setKey = [&view](int key, bool pressed) {
+            if (view.isKeyPressed(key) == pressed) {
+                return;
+            }
+            QKeyEvent evt(pressed ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::NoModifier);
+            QCoreApplication::sendEvent(&view, &evt);
+        };
+
+        auto saveFrame = [&](const QString &name) {
+            if (shotDir.isEmpty()) {
+                return;
+            }
+            QImage img(kViewWidth, kViewHeight, QImage::Format_ARGB32);
+            QPainter p(&img);
+            view.render(&p);
+            p.end();
+            img.save(shotDir + QLatin1Char('/') + name);
+        };
+
+        bool tookGrowShot = false;
+        bool tookFlagShot = false;
+        int jumpHoldFrames = 0;
+        int prevLives = scene.lives();
+        int pauseAfterBonkFrames = 0;
+
+        setKey(Qt::Key_D, true);
+        setKey(Qt::Key_Shift, true);
+
+        constexpr double dt = 1.0 / 60.0;
+        for (int frame = 0; frame < 60 * 60; ++frame) { // up to 60 simulated seconds
+            auto *mario = scene.player();
+            if (!mario) {
+                break;
+            }
+            if (scene.lives() != prevLives) {
+                qInfo("  [frame %d] life lost -> lives=%d", frame, scene.lives());
+                prevLives = scene.lives();
+                jumpHoldFrames = 0;
+                setKey(Qt::Key_Space, false);
+            }
+            if (mario->actionState() == MarioPlayer::ActionState::Dead) {
+                static int lastDeadLog = -1000;
+                if (frame - lastDeadLog > 90) {
+                    qInfo("  [frame %d] Mario died at tile %.1f (y=%.1f)", frame, mario->x() / kTile, mario->y());
+                    lastDeadLog = frame;
+                }
+            }
+
+            if (mario->actionState() == MarioPlayer::ActionState::Growing && !tookGrowShot) {
+                tookGrowShot = true;
+                qInfo("  [frame %d] Mario GROWING at tile %.1f!", frame, mario->x() / kTile);
+                saveFrame(QStringLiteral("autoplay_growing.png"));
+            }
+            if (mario->actionState() == MarioPlayer::ActionState::FlagSlide && !tookFlagShot) {
+                tookFlagShot = true;
+                qInfo("  [frame %d] Mario GRABBED FLAGPOLE at tile %.1f!", frame, mario->x() / kTile);
+                saveFrame(QStringLiteral("autoplay_flagpole.png"));
+            }
+
+            // Release Space as soon as Mario begins descending so he can re-jump immediately on landing!
+            if (mario->vy() >= 0.0 && jumpHoldFrames > 0) {
+                jumpHoldFrames = 0;
+                setKey(Qt::Key_Space, false);
+            }
+
+            // Pause briefly after bonking the tile 21 Super Mushroom block so we actually catch the mushroom!
+            if (pauseAfterBonkFrames > 0) {
+                --pauseAfterBonkFrames;
+                setKey(Qt::Key_D, false);
+            } else {
+                setKey(Qt::Key_D, true);
+            }
+
+            // Simple reactive platformer bot (purely inspects visible obstacles/enemies/pits ahead!)
+            bool needJump = false;
+            if (mario->actionState() == MarioPlayer::ActionState::Normal && !view.isKeyPressed(Qt::Key_Space)) {
+                const QRectF pRect = mario->collider()->worldBounds();
+                const qreal footY = pRect.bottom();
+                const qreal frontX = pRect.right();
+
+                // 1. Check for solid wall/pipe/stair directly ahead
+                if (mario->isOnGround()) {
+                    const QRectF wallProbe(frontX + 2.0, footY - 40.0, 88.0, 34.0);
+                    for (const auto &s : scene.solids()) {
+                        if (s && s->isEntityActive() && s->isSolidForSideAndTop()
+                            && s->collider()->worldBounds().intersects(wallProbe)) {
+                            needJump = true;
+                            jumpHoldFrames = 30;
+                            break;
+                        }
+                    }
+                }
+
+                // 2. Check for pit ahead (no ground directly below frontX + 12..44)
+                if (!needJump && mario->isOnGround()) {
+                    const QRectF floorProbe(frontX + 12.0, footY + 4.0, 36.0, 32.0);
+                    bool hasFloor = false;
+                    for (const auto &s : scene.solids()) {
+                        if (s && s->isEntityActive() && s->isSolidForSideAndTop()
+                            && s->collider()->worldBounds().intersects(floorProbe)) {
+                            hasFloor = true;
+                            break;
+                        }
+                    }
+                    if (!hasFloor) {
+                        needJump = true;
+                        jumpHoldFrames = 18;
+                    }
+                }
+
+                // 3. Check for active enemy ahead
+                if (!needJump && mario->isOnGround()) {
+                    const QRectF enemyProbe(frontX - 4.0, footY - 84.0, 145.0, 84.0);
+                    bool enemyAhead = false;
+                    for (const auto &e : scene.enemies()) {
+                        if (e && e->isEntityActive() && !e->isDead()
+                            && e->collider()->worldBounds().intersects(enemyProbe)) {
+                            enemyAhead = true;
+                            break;
+                        }
+                    }
+                    if (enemyAhead) {
+                        // If a low brick ceiling is directly above us, wait a moment for the enemy to clear it
+                        const QRectF ceilProbe(pRect.left() - 6.0, pRect.top() - 150.0, pRect.width() + 52.0, 140.0);
+                        bool lowCeiling = false;
+                        for (const auto &s : scene.solids()) {
+                            if (s && s->isEntityActive() && s->isSolidForSideAndTop()
+                                && s->collider()->worldBounds().intersects(ceilProbe)) {
+                                lowCeiling = true;
+                                break;
+                            }
+                        }
+                        if (lowCeiling) {
+                            // Step back / wait briefly so we don't bonk into the brick above the enemy!
+                            setKey(Qt::Key_D, false);
+                            const QRectF closeEnemy(frontX - 8.0, footY - 64.0, 68.0, 64.0);
+                            for (const auto &e : scene.enemies()) {
+                                if (e && e->isEntityActive() && !e->isDead()
+                                    && e->collider()->worldBounds().intersects(closeEnemy)) {
+                                    needJump = true;
+                                    jumpHoldFrames = 14;
+                                    break;
+                                }
+                            }
+                        } else {
+                            needJump = true;
+                            jumpHoldFrames = 20;
+                        }
+                    }
+                }
+
+                // 4. Hit the Super Mushroom ? block at tile 78 (or 21) if still Small!
+                if (!needJump && mario->isOnGround() && mario->powerState() == MarioPlayer::PowerState::Small
+                    && !tookGrowShot
+                    && ((pRect.center().x() >= tileX(20.8) && pRect.center().x() <= tileX(21.4))
+                        || (pRect.center().x() >= tileX(77.8) && pRect.center().x() <= tileX(78.4)))) {
+                    needJump = true;
+                    jumpHoldFrames = 14;
+                    pauseAfterBonkFrames = 46;
+                }
+
+                // 5. Leap off the finale 8-step staircase (tile 189) toward the flagpole!
+                if (!needJump && mario->isOnGround() && pRect.center().x() >= tileX(188.6)) {
+                    needJump = true;
+                    jumpHoldFrames = 30;
+                }
+            }
+
+            // If in mid-air and descending right onto an enemy's side, brake slightly to land cleanly on top
+            if (mario->actionState() == MarioPlayer::ActionState::Normal && !mario->isOnGround() && mario->vy() > 0.0) {
+                const QRectF pRect = mario->collider()->worldBounds();
+                const QRectF landingProbe(pRect.right(), pRect.bottom() - 20.0, 48.0, 64.0);
+                for (const auto &e : scene.enemies()) {
+                    if (e && e->isEntityActive() && !e->isDead()
+                        && e->collider()->worldBounds().intersects(landingProbe)) {
+                        setKey(Qt::Key_D, false);
+                        break;
+                    }
+                }
+            }
+
+            if (needJump) {
+                setKey(Qt::Key_Space, true);
+            } else if (jumpHoldFrames > 0) {
+                --jumpHoldFrames;
+                if (jumpHoldFrames == 0) {
+                    setKey(Qt::Key_Space, false);
+                }
+            } else {
+                setKey(Qt::Key_Space, false);
+            }
+
+            scene.step(dt);
+            QCoreApplication::processEvents();
+
+            if (scene.isCourseClear()) {
+                saveFrame(QStringLiteral("autoplay_clear.png"));
+                qInfo("AUTOPLAY PASSED: WORLD 1-1 CLEARED in %.2fs! score=%d coins=%d lives=%d",
+                      frame * dt, scene.score(), scene.coins(), scene.lives());
+                return 0;
+            }
+            if (scene.isGameOver()) {
+                qWarning("AUTOPLAY FAILED: Game Over at frame=%d x=%.1f (tile %.1f)",
+                         frame, mario ? mario->x() : -1.0, mario ? mario->x() / kTile : -1.0);
+                return 1;
+            }
+        }
+        auto *mario = scene.player();
+        qWarning("AUTOPLAY TIMEOUT at x=%.1f (tile %.1f) y=%.1f lives=%d",
+                 mario ? mario->x() : -1.0, mario ? mario->x() / kTile : -1.0,
+                 mario ? mario->y() : -1.0, scene.lives());
+        return 1;
+    }
+
+    // Optional --screenshot <path> mode for automated visual verification
     const int shotIdx = args.indexOf(QStringLiteral("--screenshot"));
     if (shotIdx >= 0 && shotIdx + 1 < args.size()) {
         const QString outPath = args.at(shotIdx + 1);
