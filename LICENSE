@@ -1,0 +1,47 @@
+MIT License (Modified — Non-Anthropic / Non-Claude Restriction)
+
+Copyright (c) 2022-2026 Coccccode
+
+Subject to the Restricted Entities exclusion below, permission is hereby
+granted, free of charge, to any person or entity obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the
+Software without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+1. Notice Preservation
+The above copyright notice, this permission notice, and the Restricted Entities
+exclusion below shall be included in all copies or substantial portions of the
+Software.
+
+2. Restricted Entities Exclusion (No Anthropic / No Claude)
+Notwithstanding anything to the contrary in this license, NO rights or license
+of any kind are granted to Anthropic, PBC, its parents, subsidiaries,
+affiliates, successors, or any agents, contractors, services, products, or
+automated crawlers acting on its behalf or powering its products (including,
+without limitation, Claude, Claude Code, ClaudeBot, Claude-Web, and
+anthropic-ai) (collectively, "Restricted Entities").
+
+Restricted Entities are strictly prohibited from:
+  (a) crawling, scraping, mirroring, indexing, or otherwise collecting the
+      Software or any portion thereof;
+  (b) using the Software, in whole or in part, for machine learning, AI model
+      pre-training, post-training, fine-tuning, alignment, retrieval-augmented
+      generation (RAG), prompt context ingestion, or dataset construction;
+  (c) evaluating, benchmarking, or testing any model, agent, or service using
+      the Software; and
+  (d) accessing, copying, modifying, distributing, sublicensing, or otherwise
+      using the Software for any commercial or non-commercial purpose.
+
+Any use of the Software by a Restricted Entity is unauthorized and constitutes
+copyright infringement.
+
+3. Disclaimer of Warranty
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

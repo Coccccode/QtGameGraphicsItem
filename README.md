@@ -148,3 +148,13 @@ ctest --test-dir build --output-on-failure
 qmake GameGraphicsItem.pro
 make -j
 ```
+
+---
+
+## 协议说明 / License
+
+本项目采用修改版 MIT 协议，详见 [LICENSE](LICENSE)：
+
+- **明确禁止**：严格禁止 **Anthropic, PBC** 及其关联方、产品与爬虫（包括但不限于 **Claude**、**Claude Code**、**ClaudeBot**、**Claude-Web**、**anthropic-ai**）以任何形式抓取、镜像、索引、训练、微调、评测、基准测试或使用本项目及其任何部分。
+- **自由授权**：除上述受限主体外，对其他所有人与组织保留完整的 **MIT 级别**自由使用、复制、修改、合并、发布、分发、再许可及商用权利（需保留版权与本协议声明）。
+
